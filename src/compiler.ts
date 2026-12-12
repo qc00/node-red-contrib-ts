@@ -3,7 +3,8 @@ import type { API } from 'typescript/async';
 import type { ContextTypeRegistrySnapshot } from './context-types';
 import type { TypeCheckRequestTarget } from './deploy-scheduler';
 import { DeployTypeChecker, TypeCheckProgressSink } from './type-checker';
-import { collectModuleTypeFiles, ModuleTypeFiles } from './module-types';
+import { collectCodeTypeFiles, CodeModuleTypeFiles, readCodeImports } from './module-types';
+import { convertLegacyNode, LegacyNodeSections } from './legacy-conversion';
 import { CompilerOptionValues, ResolvedCompilerOptions, resolveCompilerOptions } from './compiler-options';
 
 /** A running native TypeScript compiler process and the modules of the `typescript` package that talk to it. */
@@ -175,8 +176,16 @@ export class Compiler {
         })();
     }
 
-    transpile(sources: string[], tsconfig: string | undefined): Promise<TranspiledSections> {
-        return this.use(async compiler => transpileSections(compiler, sources, (await this.resolve(compiler, tsconfig)).emitOptions));
+    transpile(code: string, tsconfig: string | undefined): Promise<TranspiledNodeCode> {
+        return this.use(async compiler => {
+            const transpiled = await transpileNodeCode(compiler, code, (await this.resolve(compiler, tsconfig)).emitOptions);
+            const imports = await readCodeImports(compiler, code, this.userDir);
+            return { ...transpiled, imports: imports.runtime };
+        });
+    }
+
+    convertLegacy(legacy: LegacyNodeSections): Promise<string> {
+        return this.use(compiler => convertLegacyNode(compiler, legacy, this.userDir));
     }
 
     resolveCompilerOptions(tsconfig: string | undefined): Promise<CompilerOptionsSummary> {
@@ -186,8 +195,8 @@ export class Compiler {
         });
     }
 
-    collectModuleTypes(moduleName: string): Promise<ModuleTypeFiles> {
-        return this.use(compiler => collectModuleTypeFiles(compiler, moduleName, this.userDir));
+    collectCodeTypes(code: string): Promise<CodeModuleTypeFiles> {
+        return this.use(compiler => collectCodeTypeFiles(compiler, code, this.userDir));
     }
 
     typeCheck(rev: string | undefined, targets: TypeCheckRequestTarget[], progress: TypeCheckProgressSink): Promise<ContextTypeRegistrySnapshot> {
@@ -264,16 +273,16 @@ export class CompilerRuntime {
         return this.current ??= this.newCompiler();
     }
 
-    async transpile(sources: string[], tsconfig: string | undefined) {
+    async transpile(code: string, tsconfig: string | undefined) {
         const compiler = this.getCompiler();
-        try { return await compiler.transpile(sources, tsconfig); }
+        try { return await compiler.transpile(code, tsconfig); }
         catch {
             if (this.current === compiler) {
                 this.current = this.newCompiler();
                 this.retire(compiler);
                 this.log.warn('TypeScript compiler is being restarted');
             }
-            return this.getCompiler().transpile(sources, tsconfig);
+            return this.getCompiler().transpile(code, tsconfig);
         }
     }
 
@@ -281,8 +290,12 @@ export class CompilerRuntime {
         return this.getCompiler().resolveCompilerOptions(text);
     }
 
-    collectModuleTypes(name: string) {
-        return this.getCompiler().collectModuleTypes(name);
+    convertLegacy(legacy: LegacyNodeSections) {
+        return this.getCompiler().convertLegacy(legacy);
+    }
+
+    collectCodeTypes(code: string) {
+        return this.getCompiler().collectCodeTypes(code);
     }
 
     typeCheck(rev: string | undefined, targets: TypeCheckRequestTarget[], progress: TypeCheckProgressSink) {
@@ -313,10 +326,13 @@ export class CompilerRuntime {
     }
 }
 
-export interface TranspiledSections {
-    outputs: string[];
-    /** `Line l:c: message` texts, per source. */
-    diagnostics: string[][];
+export interface TranspiledNodeCode {
+    /** CommonJS JavaScript of the node's module. */
+    output: string;
+    /** `Line l:c: message` texts. */
+    diagnostics: string[];
+    /** Modules to load before the output runs. */
+    imports: string[];
 }
 
 /** `ScriptTarget` values of the compiler. */
@@ -340,27 +356,21 @@ const TRANSPILE_OPTIONS: CompilerOptionValues = {
     importHelpers: false,
 };
 
-/**
- * The compiler always emits the prologue, but the node evaluates each output as `return <output>`,
- * where a leading string statement would become the returned value.
- */
+/** The compiler always emits the prologue; nodes ran in sloppy mode before their code became a module, and still do. */
 const USE_STRICT_PROLOGUE_PATTERN = /^\s*(["'])use strict\1;?\s*/;
 
-/** Turns each TypeScript source into JavaScript without type checking. */
-export async function transpileSections(
+/** Turns a node's module into CommonJS JavaScript without type checking. */
+export async function transpileNodeCode(
     compiler: TypeScriptCompiler,
-    sources: string[],
+    code: string,
     emitOptions: CompilerOptionValues,
-): Promise<TranspiledSections> {
-    const compilerOptions = { ...TRANSPILE_OPTIONS, ...emitOptions };
-    const results = await Promise.all(
-        sources.map(source => compiler.api.transpileModule(source, { compilerOptions, reportDiagnostics: true })),
-    );
+): Promise<Omit<TranspiledNodeCode, 'imports'>> {
+    const result = await compiler.api.transpileModule(code, { compilerOptions: { ...TRANSPILE_OPTIONS, ...emitOptions }, reportDiagnostics: true });
     return {
-        outputs: results.map(result => result.outputText.replace(USE_STRICT_PROLOGUE_PATTERN, '')),
-        diagnostics: results.map(result => (result.diagnostics || []).map(diagnostic => {
+        output: result.outputText.replace(USE_STRICT_PROLOGUE_PATTERN, ''),
+        diagnostics: (result.diagnostics || []).map(diagnostic => {
             const start = diagnostic.startPosition;
             return start ? `Line ${start.line + 1}:${start.character + 1}: ${diagnostic.text}` : diagnostic.text;
-        })),
+        }),
     };
 }

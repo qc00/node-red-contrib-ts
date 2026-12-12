@@ -36,9 +36,9 @@ it('closes the edit dialog state when the node is deleted from its dialog', () =
     const definition = nodes.get('typescript');
     const destroyed: string[] = [];
     const editor = (name: string) => ({ destroy: () => destroyed.push(name) });
-    const open = { _def: definition, editor: editor('editor'), initEditor: editor('init'), finalizeEditor: editor('finalize'), declareEditor: editor('declare') };
+    const open = { _def: definition, editor: editor('editor'), importsState: {} };
     definition.oneditdelete.call(open);
-    assert.deepEqual(destroyed, ['editor', 'init', 'finalize', 'declare']);
+    assert.deepEqual(destroyed, ['editor']);
     assert.equal(open.editor, undefined);
     definition.oneditdelete.call({ _def: definition });
 });

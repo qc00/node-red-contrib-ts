@@ -58,6 +58,7 @@ it('retires a failed generation without interrupting its other operation', async
         const generation = generations.length;
         (fake.compiler as any).api = {
             parseJsonConfigFileContent: async () => ({ options: {}, errors: [] }),
+            createSourceFile: async () => ({ sourceFile: { statements: [] }, dispose: async () => {} }),
             transpileModule: async (source: string) => {
                 if (generation === 0) throw new Error('transpile failed');
                 return { outputText: source, diagnostics: [] };
@@ -76,8 +77,8 @@ it('retires a failed generation without interrupting its other operation', async
     });
     try {
         await ready;
-        const results = await Promise.all([runtime.transpile(['one'], undefined), runtime.transpile(['two'], undefined)]);
-        assert.deepEqual(results.map(r => r.outputs), [['one'], ['two']]);
+        const results = await Promise.all([runtime.transpile('one', undefined), runtime.transpile('two', undefined)]);
+        assert.deepEqual(results.map(r => r.output), ['one', 'two']);
         assert.equal(generations.length, 2, 'overlapping failures share one replacement');
         assert.equal(generations[0].closes(), 0, 'old work still owns the old process');
         release();

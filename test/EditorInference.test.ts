@@ -11,7 +11,7 @@ it('does not apply inference that finishes after cancellation', async t => {
         type: 'monaco', getValue: () => 'context.set("key", 1);',
         getModel: () => ({ getLanguageId: () => 'typescript', uri: { toString: () => 'file:///test.ts' } }),
     };
-    const node = { id: 'n', z: 'f', editor, initEditor: editor, finalizeEditor: editor };
+    const node = { id: 'n', z: 'f', editor };
     const api = {
         getTypeScriptWorker: async () => async () => ({
             getQuickInfoAtPosition: async () => {

@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DeployTypeCheckCoordinator, TypeCheckNodeRegistration } from '../../src/deploy-scheduler';
 import { CompilerRuntime } from '../../src/compiler';
-import { NodeSourceDefinition } from '../../src/node-source';
+import type { NodeSourceDefinition } from '../../src/type-checker';
 
 const PACKAGES: Record<string, string> = {
     'node_modules/esmlib/package.json': '{"name":"esmlib","type":"module","exports":{".":{"types":"./index.d.mts","default":"./index.mjs"}}}',
@@ -30,6 +30,10 @@ const PACKAGES: Record<string, string> = {
     'node_modules/@scope/srclib/shared.mjs': 'export {};',
     'node_modules/typedonly/package.json': '{"name":"typedonly","main":"index.js"}',
     'node_modules/typedonly/index.js': 'exports.run = () => {};',
+    // A local package outside node_modules, linked in as `@local/rxnr`, with subpath exports.
+    'rxnr/package.json': '{"name":"@local/rxnr","exports":{"./*":{"types":"./dist/*.d.ts","default":"./dist/*"}}}',
+    'rxnr/dist/Metric.d.ts': 'export declare class Metric<T> { val?: T; latestSince(since: number): T | undefined }',
+    'rxnr/dist/Metric.js': 'exports.Metric = class Metric {};',
 };
 
 export class TypeCheckFixture {
@@ -46,6 +50,8 @@ export class TypeCheckFixture {
             mkdirSync(dirname(filePath), { recursive: true });
             writeFileSync(filePath, content);
         }
+        mkdirSync(join(this.userDir, 'node_modules/@local'), { recursive: true });
+        symlinkSync('../../rxnr', join(this.userDir, 'node_modules/@local/rxnr'));
         const logger = { info: (message: string) => { this.log.push(message); }, warn: (message: string) => { this.log.push(message); } };
         this.compiler = new CompilerRuntime(this.userDir, logger);
         this.compilerClient = this.compiler;
@@ -57,7 +63,7 @@ export class TypeCheckFixture {
 
     addNode(definition: Partial<NodeSourceDefinition> & { id: string }, tsconfig?: string): TypeCheckNodeRegistration {
         const target: TypeCheckNodeRegistration = {
-            definition: { flowId: 'flow1', libs: [], declare: '', initialize: '', func: '', finalize: '', ...definition },
+            definition: { flowId: 'flow1', code: '', ...definition },
             tsconfig,
             log: () => {},
             warn: message => {

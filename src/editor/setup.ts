@@ -1,17 +1,19 @@
-import { generateEditorModuleDeclaration, ModuleLib, usableModuleLibs, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
+import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
+import type { NodeCodeImports } from '../module-types';
 import { inferContextSetsWithQuickInfo, EditorContextTypeStore } from './context-types';
 import { EditorModuleTypeLoader } from './module-types';
-import { monacoTypeScriptApi, removeExtraLibsWhere } from './monaco';
+import { monacoTypeScriptApi } from './monaco';
+import { registerHandlerSnippets } from './handler-snippets';
 
 declare const window: any;
 export const contextTypeStore = new EditorContextTypeStore();
 export const moduleTypeLoader = new EditorModuleTypeLoader();
 function throwRequired(name: string): never { throw new Error(name + ' is required'); }
 
-export const customDeclarePath = 'file:///custom-declare.d.ts'
+/** Node's ES module extension, so the editor resolves imports the way the deploy-time check does. */
+const NODE_CODE_MODEL_EXTENSION = '.mts';
 const envDeclarePath = 'file:///node-red-ts-env.d.ts';
 const contextDeclarePath = 'file:///node-red-ts-context.d.ts';
-const moduleDeclarePathPrefix = 'file:///node-red-ts-libs/module/';
 
 // Node-RED's own sandbox declarations are looser than ours and would clash with them.
 const replacedNodeRedLibPattern = /types\/(node-red\/(func|util)|extraModuleLibs|other)\//;
@@ -32,20 +34,19 @@ function copyNodeRedTypeLibs(mts: any) {
     }
 }
 
+let followingNodeRedTypeLibs = false;
+
+/** Node-RED fetches its Node typings on the first editor of a page and adds them once they arrive, which can be after `configMonaco`. */
+function followNodeRedTypeLibs(mts: any) {
+    if (followingNodeRedTypeLibs) return;
+    followingNodeRedTypeLibs = true;
+    mts.javascriptDefaults.onDidExtraLibsChange(() => copyNodeRedTypeLibs(mts));
+}
+
 function setExtraLib(mts: any, content: string, filePath: string) {
     if (mts.typescriptDefaults.getExtraLibs()[filePath]?.content !== content) {
         mts.typescriptDefaults.addExtraLib(content, filePath);
     }
-}
-
-function applyModuleDeclarations(mts: any, libs: ModuleLib[] | undefined) {
-    const declarations = new Map<string, string>();
-    for (const lib of usableModuleLibs(libs)) {
-        declarations.set(`${moduleDeclarePathPrefix}${lib.var}.d.ts`, generateEditorModuleDeclaration(lib));
-        moduleTypeLoader.load(lib.module);
-    }
-    removeExtraLibsWhere(filePath => filePath.startsWith(moduleDeclarePathPrefix) && !declarations.has(filePath));
-    for (const [filePath, content] of declarations) setExtraLib(mts, content, filePath);
 }
 
 function applyContextDeclarations(mts: any) {
@@ -53,33 +54,28 @@ function applyContextDeclarations(mts: any) {
     if (node) setExtraLib(mts, contextTypeStore.declarationsFor(node.id, node.z || ''), contextDeclarePath);
 }
 
-export function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) {
+export function configMonaco(editor: any) {
     const monaco = window.monaco || throwRequired("monaco");
     const mts = monacoTypeScriptApi();
     const tsEditor = editor || throwRequired("tsEditor");
     const tsConfig = mts.typescriptDefaults || throwRequired("tsConfig");
 
     copyNodeRedTypeLibs(mts);
+    followNodeRedTypeLibs(mts);
+    registerHandlerSnippets(model => model.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION));
     setExtraLib(
         mts,
-        `${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}declare var msg: NodeMessage;\n`,
+        `${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`,
         envDeclarePath,
     );
-    applyModuleDeclarations(mts, nodeLibs);
     applyContextDeclarations(mts);
-    setExtraLib(mts, customDeclare ?? '', customDeclarePath);
 
     tsConfig.setDiagnosticsOptions({
         noSemanticValidation: false,
         noSyntaxValidation: false,
         noSuggestionDiagnostics: false,
         diagnosticCodesToIgnore: [
-            2451, // Cannot redeclare block-scoped variable 'msg'.
-            1375, // 'await' expressions are only allowed at the top level of a file when that file is a module
             1378, // Top-level 'await' expressions are only allowed when the 'module' option is set to 'es2022'
-            1108, // A 'return' statement can only be used within a function body
-            1309, // The current file is a CommonJS module and cannot use 'await' at the top level
-            1431, // 'for await' loops are only allowed at the top level of a file when that file is a module
             1432, // Top-level 'for await' loops are only allowed when the 'module' option is set to 'es2022'
         ],
     });
@@ -88,14 +84,14 @@ export function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) 
     const tsModel = tsEditor.getModel();
     if (tsModel) {
         if (
-            !tsModel.uri.path.endsWith(".ts") ||
+            !tsModel.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION) ||
             tsModel.getLanguageId() !== "typescript"
         ) {
             // Generate unique URI for this editor
             const uniqueId = tsEditor.getId
                 ? tsEditor.getId()
                 : Math.random().toString(36).substr(2, 9);
-            const tsUri = monaco.Uri.parse(`file:///ts-${uniqueId}.ts`);
+            const tsUri = monaco.Uri.parse(`file:///ts-${uniqueId}${NODE_CODE_MODEL_EXTENSION}`);
 
             // Check if model already exists with this URI
             let existingModel = monaco.editor.getModel(tsUri);
@@ -120,16 +116,6 @@ export function configMonaco(editor: any, customDeclare: any, nodeLibs?: any[]) 
     }
 }
 
-export function removeExtraLib(filePath: string) {
-    const monaco = window.monaco;
-    if (!monaco) throw new Error("monaco not found");
-
-    const model = monaco.editor.getModel(monaco.Uri.parse(filePath));
-    if (model) model.dispose();
-
-    removeExtraLibsWhere(path => path === filePath);
-}
-
 const CONTEXT_INFERENCE_DELAY_MS = 800;
 let contextInferenceTimer: any;
 /** Invalidates worker results when inference is rescheduled or the dialog closes. */
@@ -144,17 +130,14 @@ async function quickInfoTextAt(editor: any, offset: number): Promise<string | un
     return quickInfo?.displayParts?.map((part: any) => part.text).join("");
 }
 
-/** Re-derives what the open node stores in context from its three code tabs and refreshes the `get` types. */
+/** Re-derives what the open node stores in context from its code and refreshes the `get` types. */
 async function inferOpenNodeContextSets(node: any, generation: number) {
-    const sets: any[] = [];
-    const editors = [node.initEditor, node.editor, node.finalizeEditor];
-    const texts = editors.map(editor => editor?.getValue());
-    for (const editor of editors) {
-        if (!editor || editor.type !== "monaco") return;
-        sets.push(...await inferContextSetsWithQuickInfo(editor.getValue(), offset => quickInfoTextAt(editor, offset)));
-    }
-    if (generation !== inferenceGeneration || window.currentNodeInstance !== node || !node.editor
-        || editors.some((editor, index) => editor.getValue() !== texts[index])) return;
+    const editor = node.editor;
+    if (!editor || editor.type !== "monaco") return;
+    const text = editor.getValue();
+    const sets = await inferContextSetsWithQuickInfo(text, offset => quickInfoTextAt(editor, offset));
+    if (generation !== inferenceGeneration || window.currentNodeInstance !== node || node.editor !== editor
+        || editor.getValue() !== text) return;
     contextTypeStore.replaceContributor(node.id, node.z || "", sets);
     applyContextDeclarations(monacoTypeScriptApi());
 }
@@ -170,3 +153,42 @@ export function scheduleContextInference(node: any) {
 }
 
 export function cancelContextInference() { inferenceGeneration++; clearTimeout(contextInferenceTimer); }
+
+const MODULE_IMPORTS_DELAY_MS = 1500;
+
+/** The imports of the code a dialog last asked the runtime about; a newer request replaces `pending`. */
+export interface NodeCodeImportsState {
+    code?: string;
+    imports?: NodeCodeImports;
+    pending?: Promise<NodeCodeImports | undefined>;
+    timer?: any;
+    supersede?: () => void;
+}
+
+/** Loads the typings of what `code` imports and remembers its imports for the node's `libs`. */
+export function requestModuleImports(state: NodeCodeImportsState, code: string, delayMs = 0): Promise<NodeCodeImports | undefined> {
+    clearTimeout(state.timer);
+    state.supersede?.();
+    const pending = new Promise<NodeCodeImports | undefined>(resolve => {
+        state.supersede = () => resolve(undefined);
+        state.timer = setTimeout(() => {
+            state.supersede = undefined;
+            moduleTypeLoader.load(code).then(imports => {
+                if (state.pending === pending) {
+                    state.code = code;
+                    state.imports = imports;
+                }
+                resolve(imports);
+            }, error => {
+                console.warn("[TS] Loading the typings of the node's imports failed:", error);
+                resolve(undefined);
+            });
+        }, delayMs);
+    });
+    state.pending = pending;
+    return pending;
+}
+
+export function scheduleModuleImports(state: NodeCodeImportsState, code: string) {
+    requestModuleImports(state, code, MODULE_IMPORTS_DELAY_MS);
+}

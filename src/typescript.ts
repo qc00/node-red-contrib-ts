@@ -2,12 +2,14 @@ import { NodeAPI, Node, NodeDef } from 'node-red';
 import * as vm from 'vm';
 import { registerTypeScriptAdminRoutes } from './routes';
 import { DeployTypeCheckCoordinator } from './deploy-scheduler';
-import { usableModuleLibs } from './declarations';
-import { DEFAULT_IDLE_TIMEOUT_SECONDS, CompilerRuntime } from './compiler';
+import { DEFAULT_IDLE_TIMEOUT_SECONDS, CompilerRuntime, TranspiledNodeCode } from './compiler';
+import type { NodeSourceDefinition } from './type-checker';
 
 interface TypeScriptNodeDef extends NodeDef {
     name: string;
-    func: string;
+    /** The node's module; empty for a node saved before the code became one module. */
+    code?: string;
+    func?: string;
     initialize?: string;
     finalize?: string;
     outputs: number;
@@ -42,9 +44,15 @@ type DoneFun = (err?: any) => void;
 interface Compilation {
     updated: number;
     ready: Promise<void>;
-    fun: (msg: Msg, send: SendFun, done: DoneFun) => Promise<Msg|Msg[]>;
+    fun: (msg: Msg, send: SendFun, done: DoneFun) => Promise<any>;
     ini: () => Promise<void>;
     fin: () => Promise<void>;
+}
+
+interface NodeHandlers {
+    onStart?(): unknown;
+    onMessage?(msg: Msg, node: NodeWrapper): unknown;
+    onStop?(): unknown;
 }
 
 declare const __PKG_VERSION__: string;
@@ -117,64 +125,59 @@ const sendResults = (send: SendFun, msgid: string, msgs: any) => {
     send(msgs);
 }
 
-const SECTION_LABELS = ['On Message', 'On Start', 'On Stop'];
-
-async function compileTypeScript(node: TsNode, sources: string[]): Promise<string[]> {
-    const sizes = sources.map((source, index) => `${SECTION_LABELS[index]} ${source.length}`).join(', ');
-    node.log(`Compiling TypeScript (${sizes} chars)`);
+async function compileTypeScript(node: TsNode, code: string): Promise<TranspiledNodeCode> {
+    node.log(`Compiling TypeScript (${code.length} chars)`);
     const startedAt = Date.now();
-    let result;
+    let result: TranspiledNodeCode;
     try {
-        result = await node.typeScriptCompiler.transpile(sources, node.tsconfig);
+        result = await node.typeScriptCompiler.transpile(code, node.tsconfig);
     } catch (error: any) {
         throw new Error(`Compilation failed: ${error?.message || error}`);
     }
-    result.diagnostics.forEach((diagnostics, index) => {
-        if (diagnostics.length) node.error(`TypeScript diagnostics in ${SECTION_LABELS[index]}:\n${diagnostics.join('\n')}`);
-    });
+    if (result.diagnostics.length) node.error(`TypeScript diagnostics:\n${result.diagnostics.join('\n')}`);
     node.log(`TypeScript compilation finished in ${Date.now() - startedAt}ms`);
-    return result.outputs;
+    return result;
 }
 
-async function injectModules(scope: any, libs: any[], RED: any, node: Node): Promise<void> {
-    if (!libs || libs.length === 0) return;
-    
-    const moduleLoadPromises = libs.map(async (lib) => {
-        const vname = lib.var;
-        if (!vname || vname === '') return;
-        
-        if (scope.hasOwnProperty(vname) || vname === 'node') {
-            throw new Error(`Module variable name '${vname}' is reserved or already exists`);
-        }
-        
+/** Shapes a loaded module so the emitted CommonJS interop reads it the way Node's own `import` would. */
+function asImportedNamespace(namespace: any): any {
+    const result: any = {};
+    for (const key of Object.keys(namespace)) {
+        Object.defineProperty(result, key, { enumerable: true, get: () => namespace[key] });
+    }
+    Object.defineProperty(result, '__esModule', { value: true });
+    return result;
+}
+
+/**
+ * Loads the code's imports up front, because the emitted `require` calls are synchronous.
+ * A failure only matters if the code requires the module: imports used only as types are dropped by the compiler.
+ */
+async function loadImports(imports: string[], RED: any): Promise<(specifier: string) => any> {
+    const loaded = new Map<string, { value?: any; error?: any }>();
+    await Promise.all(imports.map(async specifier => {
         try {
-            // Use RED.import() as in the original code
-            const loadedModule = await RED.import(lib.module);
-            scope[vname] = loadedModule.default || loadedModule;
-        } catch (err: any) {
-            node.error(`Failed to load module '${lib.module}': ${err.message}`);
-            throw err;
+            loaded.set(specifier, { value: asImportedNamespace(await RED.import(specifier)) });
+        } catch (error: any) {
+            loaded.set(specifier, { error });
         }
-    });
-    
-    await Promise.all(moduleLoadPromises);
+    }));
+    return specifier => {
+        const entry = loaded.get(specifier);
+        if (!entry) return require(specifier);
+        if (entry.error) throw new Error(`Failed to load module '${specifier}': ${entry.error?.message || entry.error}`);
+        return entry.value;
+    };
 }
 
 async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNodeDef, RED: any): Promise<void> {
     const useVm = def.useVm === true;
-    const libs = def.libs || [];
+    const timeoutSeconds = Number(def.timeout) || Number((RED as any).settings?.globalFunctionTimeout) || 0;
+    const timeout = timeoutSeconds > 0 ? Math.round(timeoutSeconds * 1000) : undefined;
 
-    const funTs = def.func || '';
-    const iniTs = def.initialize || '';
-    const finTs = def.finalize || '';
-    const timeout = Number(def.timeout) || (RED as any).settings?.globalFunctionTimeout || undefined;
-    
-    const [funJs, iniJs, finJs] = await compileTypeScript(node, [
-        `(async function(msg, node) { ${funTs} })(msg, node)`,
-        `(async function() { ${iniTs} })()`,
-        `(async function() { ${finTs} })()`,
-    ]);
-    
+    const { output, imports } = await compileTypeScript(node, await node.code);
+    const requireModule = await loadImports(imports, RED);
+
     const nodeContext = node.context();
     const nodeSend = (...args: any[]) => node.send(...args);
 
@@ -190,11 +193,10 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
     }
 
     const scope: any = {
-        msg: {},
         node: new NodeWrapper(node, nodeSend, () => {}, ''),
         RED,
         __global: global,
-        require,
+        require: requireModule,
         context: nodeContext,
         flow: nodeContext.flow,
         global: nodeContext.global,
@@ -226,23 +228,18 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
         },
     };
 
-    // Inject modules (including default ones defined in HTML)
-    await injectModules(scope, libs, RED, node);
+    // The wrapper allows top-level `await`; its body runs once, before onStart.
+    const moduleBody = `return (async () => {\n${output}\n})();`;
+    const nodeModule: { exports: NodeHandlers } = { exports: {} };
 
     if (!useVm) {
-        const funArgs = Object.keys(scope);
-
-        const fun = new Function(...funArgs, `return ${funJs}`);
-        const ini = new Function(...funArgs, `return ${iniJs}`);
-        const fin = new Function(...funArgs, `return ${finJs}`);
-
-        comp.fun = async (msg, send, done) => {
-            scope.msg = msg;
-            scope.node = new NodeWrapper(node, send, done, msg._msgid);
-            return fun(...funArgs.map(k => scope[k]));
-        }
-        comp.ini = () => ini(...funArgs.map(k => scope[k]));
-        comp.fin = () => fin(...funArgs.map(k => scope[k]));
+        const names = [...Object.keys(scope), 'exports', 'module'];
+        const values = [...Object.keys(scope).map(k => scope[k]), nodeModule.exports, nodeModule];
+        await new Function(...names, moduleBody)(...values);
+        const handlers = nodeModule.exports;
+        comp.fun = async (msg, send, done) => handlers.onMessage?.(msg, new NodeWrapper(node, send, done, msg._msgid));
+        comp.ini = async () => { await handlers.onStart?.(); };
+        comp.fin = async () => { await handlers.onStop?.(); };
     }
     else {
         const vmCtx = vm.createContext({
@@ -252,22 +249,25 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
             URL,
             URLSearchParams,
             fetch,
+            exports: nodeModule.exports,
+            module: nodeModule,
         });
         const vmOptions: vm.RunningScriptOptions = {
             timeout,
             displayErrors: true
         };
-        const funScript = new vm.Script(`var msg=_msg,node=_node; ${funJs}`);
-        const iniScript = new vm.Script(iniJs);
-        const finScript = new vm.Script(finJs);
+        await new vm.Script(`(function () { ${moduleBody} })()`).runInContext(vmCtx, vmOptions);
+        const funScript = new vm.Script('module.exports.onMessage?.(_msg, _node)');
+        const iniScript = new vm.Script('module.exports.onStart?.()');
+        const finScript = new vm.Script('module.exports.onStop?.()');
 
-        comp.fun = (msg, send, done) => {
+        comp.fun = async (msg, send, done) => {
             vmCtx._msg = msg;
             vmCtx._node = new NodeWrapper(node, send, done, msg._msgid);
             return funScript.runInContext(vmCtx, vmOptions);
         };
-        comp.ini = () => iniScript.runInContext(vmCtx, vmOptions);
-        comp.fin = () => finScript.runInContext(vmCtx, vmOptions);
+        comp.ini = async () => { await iniScript.runInContext(vmCtx, vmOptions); };
+        comp.fin = async () => { await finScript.runInContext(vmCtx, vmOptions); };
     }
 
     try {
@@ -278,28 +278,42 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
     }
 }
 
+/** Runs onStop of a compilation once it has started; one that failed or never finished has nothing to stop. */
+async function finalizeCompilation(node: TsNode, comp: Compilation | undefined) {
+    if (!comp) return;
+    try {
+        await comp.ready;
+    } catch {
+        return;
+    }
+    try {
+        await comp.fin();
+    } catch (error: any) {
+        node.error('Error in function finalize: ' + (error?.stack || error?.message || error));
+    }
+}
+
 async function getCompilation(node: TsNode, def: TypeScriptNodeDef, RED: any): Promise<Compilation|undefined> {
     try {
         const updated: number = def.updated || 0;
 
         if (node.comp?.updated !== updated) {
-            try {
-                await node.comp?.fin();
-            } catch (error: any) {
-                node.error('Error in function finalize: ' + (error.stack || error.message));
-            }
-            node.comp = {
+            // Set before anything is awaited, so closing the node or a second message finds this compilation.
+            const previous = node.comp;
+            const comp: Compilation = {
                 updated,
                 ready: Promise.resolve(),
                 fun: () => { throw 'no fun' },
                 ini: () => { throw 'no ini' },
                 fin: () => { throw 'no fin' },
             };
-            node.comp.ready = newCompilation(node, node.comp, def, RED);
+            node.comp = comp;
+            comp.ready = finalizeCompilation(node, previous).then(() => newCompilation(node, comp, def, RED));
         }
 
-        await node.comp.ready;
-        return node.comp;
+        const comp = node.comp;
+        await comp.ready;
+        return comp;
     } catch (error: any) {
         node.error('Compilation error: ' + (error.stack || error.message));
         return undefined;
@@ -314,6 +328,8 @@ interface TsNode extends Node {
     def: TypeScriptNodeDef;
     tsconfig: string | undefined;
     typeScriptCompiler: CompilerRuntime;
+    /** The node's module, converted first if the node still has the four-section form. */
+    code: Promise<string>;
     _path: string;
     clearStatus: boolean;
 
@@ -364,16 +380,24 @@ export = (RED: NodeAPI) => {
         const configNode = def.tsconfig ? RED.nodes.getNode(def.tsconfig) as TypeScriptConfigNode | undefined : undefined;
         this.tsconfig = configNode?.tsconfig;
         this.typeScriptCompiler = typeScriptCompiler;
+        this.code = def.code
+            ? Promise.resolve(def.code)
+            : typeScriptCompiler.convertLegacy({
+                libs: def.libs,
+                declare: def.declare,
+                initialize: def.initialize,
+                func: def.func,
+                finalize: def.finalize,
+            });
+        this.code.catch(error => this.error(`Could not convert the node's code to a module: ${error?.message || error}`));
+        const definition: Promise<NodeSourceDefinition> = this.code.then(code => ({
+            id: def._alias || def.id,
+            flowId: def._flow?.subflowDef?.id || def.z || '',
+            code,
+        }));
+        definition.catch(() => {});
         typeCheckService.register(this.id, {
-            definition: {
-                id: def._alias || def.id,
-                flowId: def._flow?.subflowDef?.id || def.z || '',
-                libs: usableModuleLibs(def.libs),
-                declare: def.declare || '',
-                initialize: def.initialize || '',
-                func: def.func || '',
-                finalize: def.finalize || '',
-            },
+            definition,
             tsconfig: this.tsconfig,
             log: message => this.log(message),
             warn: message => this.warn(message),
@@ -407,11 +431,7 @@ export = (RED: NodeAPI) => {
         // Clean up compilation on node close
         this.on('close', async () => {
             typeCheckService.unregister(this.id);
-            try {
-                if (this.comp) await this.comp.fin();
-            } catch (error: any) {
-                this.error('Error in function finalize: ' + (error.stack || error.message));
-            }
+            await finalizeCompilation(this, this.comp);
 
             if ((this as any).clearStatus) this.status({});
 

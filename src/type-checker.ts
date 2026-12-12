@@ -2,10 +2,16 @@ import * as path from 'path';
 import type { Program, Snapshot, Checker } from 'typescript/async';
 import type { TypeScriptCompiler } from './compiler';
 import { EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations, ContextTypeRegistry, ContextTypeRegistryEntry, ContextTypeRegistrySnapshot, ContextScope, InferredContextSet } from './context-types';
-import { NODE_RED_ENV_DECLARATION_FILE_NAME, NODE_RED_ENV_DECLARATION_SOURCE } from './declarations';
-import { buildNodeVirtualSource, NodeSourceDefinition, NodeVirtualSource } from './node-source';
+import { NODE_RED_ENV_DECLARATION_FILE_NAME, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from './declarations';
 import { CompilerOptionValues, ResolvedCompilerOptions } from './compiler-options';
 import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript/ast';
+
+export interface NodeSourceDefinition {
+    id: string;
+    flowId: string;
+    /** The node's module: imports, declarations and the exported handlers. */
+    code: string;
+}
 
 export interface TypeCheckTarget {
     /** Unique per running node; several subflow instances share one definition id. */
@@ -32,6 +38,8 @@ interface TypeCheckGroup {
 interface WrittenNodeSource {
     target: TypeCheckTarget;
     path: string;
+    /** Checks the node's exports against `NodeRedFunctionModule`. */
+    handlersPath: string;
     source: NodeVirtualSource;
 }
 
@@ -45,8 +53,62 @@ const VIRTUAL_DIRECTORY_NAME = '__node-red-contrib-ts__';
 const CONTEXT_VALIDATION_FILE_NAME = '__context-types.mts';
 const UNUSED_DECLARATION_CODES = [6133, 6196];
 
-function nodeFileName(nodeId: string): string {
-    return `${nodeId.replace(/[^\w.-]/g, '_')}.mts`;
+function nodeFileStem(nodeId: string): string {
+    return nodeId.replace(/[^\w.-]/g, '_');
+}
+
+function handlersCheckSource(nodeFileStem: string): string {
+    return `import * as handlers from "./${nodeFileStem}.mjs";\nhandlers satisfies NodeRedFunctionModule;\n`;
+}
+
+interface TextSpan {
+    start: number;
+    end: number;
+}
+
+/** One node's code as a module the type checker can read, after the declarations generated for it. */
+export class NodeVirtualSource {
+    readonly text: string;
+    readonly code: TextSpan;
+    readonly contextDeclarations: TextSpan;
+
+    constructor(definition: NodeSourceDefinition, contextDeclarations: string) {
+        const prefix = 'export {};\n' + NODE_RED_SANDBOX_VALUE_DECLARATIONS;
+        this.contextDeclarations = { start: prefix.length, end: prefix.length + contextDeclarations.length };
+        this.code = { start: this.contextDeclarations.end, end: this.contextDeclarations.end + definition.code.length };
+        this.text = prefix + contextDeclarations + definition.code + '\n';
+    }
+
+    /** Maps an offset in `text` to the user's own line/column, or undefined for generated code. */
+    locate(offset: number): { line: number; column: number } | undefined {
+        if (offset < this.code.start || offset > this.code.end) return undefined;
+        const before = this.text.slice(this.code.start, offset);
+        return {
+            line: before.split('\n').length,
+            column: before.length - before.lastIndexOf('\n'),
+        };
+    }
+}
+
+interface ChainedDiagnostic {
+    code: number;
+    text: string;
+    messageChain?: ChainedDiagnostic[];
+}
+
+/** The diagnostic's text followed by its chained details, as `tsc` prints them on one line. */
+function messageOf(diagnostic: ChainedDiagnostic): string {
+    return [diagnostic.text, ...(diagnostic.messageChain || []).map(messageOf)].join(' ');
+}
+
+function formatProgramDiagnostic(diagnostic: ChainedDiagnostic): string {
+    return `[tsconfig] TS${diagnostic.code}: ${messageOf(diagnostic)}`;
+}
+
+/** The top line only names the generated file, so the export at fault is in the chained details. */
+function formatHandlersDiagnostic(diagnostic: ChainedDiagnostic): string {
+    const details = (diagnostic.messageChain || []).map(messageOf).join(' ');
+    return `[exports] TS${diagnostic.code}: The exports do not fit NodeRedFunctionModule${details ? `: ${details}` : ''}`;
 }
 
 function bundledTypeRoot(): string | undefined {
@@ -147,6 +209,10 @@ export class DeployTypeChecker {
             for (const [index, group] of groups.entries()) {
                 const program = checkSnapshot.getProgram(programs[index].getProject().id);
                 if (!program) throw new Error('The compiler lost a program between the two passes of the type check');
+                const programProblems = [
+                    ...await program.getProgramDiagnostics(),
+                    ...await program.getGlobalDiagnostics(),
+                ].map(formatProgramDiagnostic);
 
                 for (const diagnostic of await program.getSemanticDiagnostics(validationPath)) {
                     if (UNUSED_DECLARATION_CODES.includes(diagnostic.code)) continue;
@@ -154,9 +220,9 @@ export class DeployTypeChecker {
                     if (entry && !nonPortable.has(entry)) nonPortable.set(entry, diagnostic.text);
                 }
 
-                for (const { target, path: filePath, source } of checkSources.nodesOf.get(group)!) {
+                for (const { target, path: filePath, handlersPath, source } of checkSources.nodesOf.get(group)!) {
                     const checkStartedAt = Date.now();
-                    const problems: string[] = [];
+                    const problems: string[] = [...programProblems];
                     const diagnostics = [
                         ...await program.getSyntacticDiagnostics(filePath),
                         ...await program.getSemanticDiagnostics(filePath),
@@ -164,7 +230,10 @@ export class DeployTypeChecker {
                     for (const diagnostic of diagnostics) {
                         const location = source.locate(diagnostic.pos);
                         if (!location) continue;
-                        problems.push(`[${location.section} ${location.line}:${location.column}] TS${diagnostic.code}: ${diagnostic.text}`);
+                        problems.push(`[Code ${location.line}:${location.column}] TS${diagnostic.code}: ${messageOf(diagnostic)}`);
+                    }
+                    for (const diagnostic of await program.getSemanticDiagnostics(handlersPath)) {
+                        problems.push(formatHandlersDiagnostic(diagnostic));
                     }
                     sink.nodeReport(
                         target.instanceId,
@@ -222,13 +291,16 @@ export class DeployTypeChecker {
         for (const group of groups) {
             const nodes: WrittenNodeSource[] = [];
             for (const target of group.targets) {
-                const filePath = `${this.directory}/${nodeFileName(target.definition.id)}`;
-                const source = buildNodeVirtualSource(target.definition, contextDeclarationsOf(target.definition));
+                const stem = nodeFileStem(target.definition.id);
+                const filePath = `${this.directory}/${stem}.mts`;
+                const handlersPath = `${this.directory}/__handlers_${stem}.mts`;
+                const source = new NodeVirtualSource(target.definition, contextDeclarationsOf(target.definition));
                 files.set(filePath, source.text);
-                nodes.push({ target, path: filePath, source });
+                files.set(handlersPath, handlersCheckSource(stem));
+                nodes.push({ target, path: filePath, handlersPath, source });
             }
             // Subflow instances share a definition, and so a file.
-            const nodePaths = [...new Set(nodes.map(node => node.path))];
+            const nodePaths = [...new Set(nodes.flatMap(node => [node.path, node.handlersPath]))];
             rootFilesOf.set(group, [environmentPath, ...Object.keys(extraFiles), ...nodePaths]);
             nodesOf.set(group, nodes);
         }

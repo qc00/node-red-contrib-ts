@@ -1,20 +1,26 @@
+import { NODE_RED_HANDLER_SIGNATURES } from '../../src/declarations';
 import ts from 'typescript5';
 import type { CompilerRuntime } from '../../src/compiler';
 import { ContextScopeKeyTypes, EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations } from '../../src/context-types';
-import { generateEditorModuleDeclaration, ModuleLib, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../../src/declarations';
+import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../../src/declarations';
 
 export interface EditorProgramInput {
     userDir: string;
-    body: string;
-    libs?: ModuleLib[];
+    /** The node's module, as in the Code tab. */
+    code: string;
     keyTypes?: ContextScopeKeyTypes;
-    declare?: string;
     tsconfig?: string;
 }
 
+/** Wraps statements as the body of `onMessage`, which starts on line 2 of the module. */
+export function inOnMessage(body: string): string {
+    return `${NODE_RED_HANDLER_SIGNATURES.onMessage} {\n${body}\n}\n`;
+}
+
 /**
- * Reproduces what the editor hands to Monaco: a bare script body plus the generated declaration files,
+ * Reproduces what the editor hands to Monaco: the node's module plus the generated declaration files,
  * checked by the TypeScript version Node-RED's Monaco bundles, with compiler options resolved by the runtime's compiler.
+ * Imports resolve against the packages on disk, as the typings the editor loads from the runtime would.
  */
 export class EditorProgramFixture {
     readonly bodyPath: string;
@@ -27,14 +33,10 @@ export class EditorProgramFixture {
 
     private constructor(input: EditorProgramInput, resolvedOptions: Record<string, unknown>) {
         const dir = input.userDir;
-        this.bodyPath = `${dir}/ts-body.ts`;
-        this.files.set(this.bodyPath, input.body);
-        this.files.set(`${dir}/node-red-ts-env.d.ts`, `${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}declare var msg: NodeMessage;\n`);
+        this.bodyPath = `${dir}/ts-body.mts`;
+        this.files.set(this.bodyPath, input.code);
+        this.files.set(`${dir}/node-red-ts-env.d.ts`, `${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`);
         this.files.set(`${dir}/node-red-ts-context.d.ts`, generateContextDeclarations(input.keyTypes || EMPTY_CONTEXT_SCOPE_KEY_TYPES));
-        this.files.set(`${dir}/custom-declare.d.ts`, input.declare || '');
-        for (const lib of input.libs || []) {
-            this.files.set(`${dir}/node-red-ts-libs/module/${lib.var}.d.ts`, generateEditorModuleDeclaration(lib));
-        }
 
         const options: ts.CompilerOptions = {
             ...resolvedOptions,

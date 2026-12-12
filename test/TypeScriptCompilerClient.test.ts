@@ -20,27 +20,36 @@ describe('TypeScriptCompilerClient', () => {
         await packages.dispose();
     });
 
-    it('transpiles with syntax diagnostics per source and the tsconfig target', async () => {
+    it('transpiles a module to CommonJS and lists its run-time imports', async () => {
         const { service, log } = newService();
-        const transpiled = await service.transpile(
-            ['(async function(msg, node) { const a: number = 1; enum E { A } return a + E.A; })(msg, node)', 'const b: string = ;'],
-            '{ "compilerOptions": { "removeComments": true } }',
-        );
-        assert.match(transpiled.outputs[0], /const a = 1;/);
-        assert.doesNotMatch(transpiled.outputs[0], /number/);
-        assert.equal(await new Function('msg', 'node', `return ${transpiled.outputs[0]}`)({}, {}), 1, 'usable the way the node evaluates it');
-        assert.deepEqual(transpiled.diagnostics[0], []);
-        assert.match(transpiled.diagnostics[1].join('\n'), /^Line 1:19: Expression expected\.$/);
+        const transpiled = await service.transpile([
+            'import type { Opts } from "esmlib";',
+            'import Client from "esmlib";',
+            'import * as path from "node:path";',
+            'export type { Cfg } from "nodef";',
+            '// a comment',
+            'export async function onMessage(msg: any) { const a: number = 1; enum E { A } return a + E.A + path.sep.length; }',
+        ].join('\n'), '{ "compilerOptions": { "removeComments": true } }');
+        assert.deepEqual(transpiled.imports, ['esmlib', 'node:path']);
+        assert.deepEqual(transpiled.diagnostics, []);
+        assert.doesNotMatch(transpiled.output, /number|a comment|use strict/);
+        const exports: any = {};
+        const required: string[] = [];
+        const require = (specifier: string) => { required.push(specifier); return { __esModule: true, sep: '/' }; };
+        new Function('exports', 'module', 'require', transpiled.output)(exports, { exports }, require);
+        assert.deepEqual(required, ['node:path'], 'an import whose binding is unused is dropped');
+        assert.equal(await exports.onMessage({}), 2);
+        assert.match((await service.transpile('const b: string = ;', undefined)).diagnostics.join('\n'), /^Line 1:19: Expression expected\.$/);
         assert.equal(count(log, 'TypeScript compiler started in'), 1);
     });
 
     it('answers a transpile while a type check is running', async () => {
         const { service } = newService();
         const order: string[] = [];
-        const definition = { id: 'n', flowId: 'flow1', libs: [], declare: '', initialize: '', func: 'return msg;', finalize: '' };
+        const definition = { id: 'n', flowId: 'flow1', code: 'export function onMessage(msg: NodeMessage) { return msg; }\n' };
         let transpile!: Promise<unknown>;
         const check = service.typeCheck('rev1', [{ instanceId: 'n', definition, tsconfig: undefined }], { info: () => {
-            transpile ??= service.transpile(['const x: number = 2;'], undefined).then(() => order.push('transpile'));
+            transpile ??= service.transpile('const x: number = 2;', undefined).then(() => order.push('transpile'));
         }, nodeLog() {}, nodeWarn() {}, nodeReport() {} }).then(() => order.push('check'));
         await check;
         await transpile;
@@ -50,10 +59,10 @@ describe('TypeScriptCompilerClient', () => {
     it('stops the idle compiler after the configured time and starts a new one on demand', async () => {
         const { client, service, log } = newService();
         client.registerSettings('config', { keepAlive: false, idleTimeoutSeconds: 0.05 });
-        await service.transpile(['1'], undefined);
+        await service.transpile('1', undefined);
         await wait(300);
         assert.equal(count(log, 'stopped after 0.05s idle'), 1);
-        await service.transpile(['2'], undefined);
+        await service.transpile('2', undefined);
         assert.equal(count(log, 'TypeScript compiler started in'), 2);
     });
 
@@ -61,7 +70,7 @@ describe('TypeScriptCompilerClient', () => {
         const { client, service, log } = newService();
         client.registerSettings('a', { keepAlive: false, idleTimeoutSeconds: 0.05 });
         client.registerSettings('b', { keepAlive: true, idleTimeoutSeconds: 0.05 });
-        await service.transpile(['1'], undefined);
+        await service.transpile('1', undefined);
         await wait(300);
         assert.equal(count(log, 'stopped after'), 0);
     });
@@ -74,7 +83,7 @@ describe('TypeScriptCompilerClient', () => {
         await wait(200);
         const resolved = await service.resolveCompilerOptions('{ "compilerOptions": { "strict": true } }');
         assert.equal(resolved.options.strict, true);
-        const definition = { id: 'n', flowId: 'flow1', libs: [], declare: '', initialize: '', func: 'return msg;', finalize: '' };
+        const definition = { id: 'n', flowId: 'flow1', code: 'export function onMessage(msg: NodeMessage) { return msg; }\n' };
         await service.typeCheck('rev1', [{ instanceId: 'n', definition, tsconfig: undefined }], { info() {}, nodeLog() {}, nodeWarn() {}, nodeReport() {} });
         assert.equal(count(log, 'TypeScript compiler process stopped unexpectedly'), 1);
         assert.equal(count(log, 'TypeScript compiler started in'), 2);
@@ -84,11 +93,11 @@ describe('TypeScriptCompilerClient', () => {
         // On SIGTERM the compiler stays up for a while but fails every request.
         it(`still transpiles after the compiler process got ${signal}`, async () => {
             const { client, service, log } = newService();
-            await service.transpile(['1'], undefined);
+            await service.transpile('1', undefined);
             await client.use(async compiler => { process.kill((compiler.api as any).client.process.pid, signal); });
             await wait(200);
-            const transpiled = await service.transpile(['const y: number = 3;'], undefined);
-            assert.match(transpiled.outputs[0], /const y = 3;/);
+            const transpiled = await service.transpile('const y: number = 3;', undefined);
+            assert.match(transpiled.output, /const y = 3;/);
             assert.equal(count(log, 'TypeScript compiler started in'), 2);
         });
     }

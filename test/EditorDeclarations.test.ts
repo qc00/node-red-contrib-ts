@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { ContextTypeRegistry } from '../src/context-types';
 import { extractSetValueType, findContextSetCallSites, inferContextSetsWithQuickInfo } from '../src/editor/context-types';
-import { EditorProgramFixture } from './support/EditorProgramFixture';
+import { EditorProgramFixture, inOnMessage } from './support/EditorProgramFixture';
 import { STRICT, TypeCheckFixture } from './support/TypeCheckFixture';
 
 describe('editor declarations', () => {
@@ -10,40 +10,46 @@ describe('editor declarations', () => {
     after(async () => { await packages.dispose(); });
     const userDir = packages.userDir;
 
-    it('makes module variables global with the runtime value type and their type namespace', async () => {
+    it('types the imports of the code module like the deploy-time check', async () => {
         const program = await EditorProgramFixture.create(packages.compiler, {
             userDir,
             tsconfig: STRICT,
-            libs: [
-                { var: 'esmlib', module: 'esmlib' }, { var: 'nodef', module: 'nodef' },
-                { var: 'cjslib', module: 'cjslib' }, { var: 'path', module: 'path' },
-            ],
-            body: [
-                'const c = new esmlib({ a: 1 }); const s: string = c.go(); const o: esmlib.Opts = { a: 2 };',
-                'const n: number = nodef.make({ b: "" }); const cfg: nodef.Cfg = { b: "x" };',
-                'const r: cjslib.Result = cjslib("x"); cjslib.parse("y").ok;',
-                'const pp: path.ParsedPath = path.parse(path.join("a", "b"));',
-                'esmlib.helper({ a: 1 });',
+            code: [
+                'import Client, { type Opts } from "esmlib";',
+                'import * as nodef from "nodef";',
+                'import cjslib from "cjslib";',
+                'import * as path from "path";',
+                'import type { Metric } from "@local/rxnr/Metric.js";',
+                inOnMessage([
+                    'const c = new Client({ a: 1 }); const s: string = c.go(); const o: Opts = { a: 2 };',
+                    'const n: number = nodef.make({ b: "" }); const cfg: nodef.Cfg = { b: "x" };',
+                    'const r: cjslib.Result = cjslib("x"); cjslib.parse("y").ok;',
+                    'const pp: path.ParsedPath = path.parse(path.join("a", "b"));',
+                    'const m = flow.get<Metric<number>>("m"); const latest: number | undefined = m?.latestSince(0);',
+                    'Client.helper({ a: 1 });',
+                    'clearTimeout(setTimeout(() => {}, 1));',
+                    'return msg;',
+                ].join('\n')),
             ].join('\n'),
         });
-        assert.deepEqual(program.bodyDiagnostics(), ["5:8 TS2339: Property 'helper' does not exist on type 'typeof Client'."]);
+        assert.deepEqual(program.bodyDiagnostics(), ["12:8 TS2339: Property 'helper' does not exist on type 'typeof Client'."]);
     });
 
-    it('relies only on the alias/const conflict being reported inside the generated module files', async () => {
+    it('lets onMessage return on some paths only under noImplicitReturns', async () => {
         const program = await EditorProgramFixture.create(packages.compiler, {
             userDir,
-            libs: [{ var: 'esmlib', module: 'esmlib' }, { var: 'path', module: 'path' }],
-            body: 'path.sep;',
+            tsconfig: '{ "compilerOptions": { "strict": true, "noImplicitReturns": true } }',
+            code: inOnMessage('if (msg.payload) return msg;'),
         });
+        assert.deepEqual(program.bodyDiagnostics(), []);
+    });
+
+    it('generates declaration files without problems of their own', async () => {
+        const program = await EditorProgramFixture.create(packages.compiler, { userDir, code: inOnMessage('return msg;') });
         for (const filePath of program.generatedFilePaths()) {
             const codes = program.diagnosticsOf(filePath).map(d => d.match(/TS\d+/)![0]);
             // The fixture loads @types/node unmodified; the editor strips its `declare var global` (copyNodeRedTypeLibs).
-            if (filePath.includes('/node-red-ts-libs/module/')) {
-                // TypeScript 5.4 also objects to the generated file importing an ES module (TS1479, TS2667).
-                assert.ok(codes.includes('TS2440') && codes.every(code => ['TS1479', 'TS2667', 'TS2440'].includes(code)), `${filePath}: ${codes}`);
-            } else {
-                assert.deepEqual(codes, filePath.endsWith('node-red-ts-context.d.ts') ? ['TS2451'] : [], filePath);
-            }
+            assert.deepEqual(codes, filePath.endsWith('node-red-ts-context.d.ts') ? ['TS2451'] : [], filePath);
         }
     });
 
@@ -51,7 +57,7 @@ describe('editor declarations', () => {
         const program = await EditorProgramFixture.create(packages.compiler, {
             userDir,
             tsconfig: STRICT,
-            body: [
+            code: inOnMessage([
                 'const a: number | undefined = context.get<number>("a");',
                 'const many: (string | undefined)[] = flow.get<string>(["a", "b"]);',
                 'global.get<number>("a", (err: Error | null, value: number) => {});',
@@ -80,20 +86,20 @@ describe('editor declarations', () => {
                 'const bad: Message = { payload: 1 };',
                 'node.id = "x";',
                 'node.send("text");',
-            ].join('\n'),
+            ].join('\n')),
         });
         const lines = program.bodyDiagnostics().map(d => Number(d.split(':')[0]));
-        assert.deepEqual([...new Set(lines)], [18, 19, 20, 21, 22, 23, 24, 25, 26, 27], program.bodyDiagnostics().join('\n'));
+        assert.deepEqual([...new Set(lines)], [19, 20, 21, 22, 23, 24, 25, 26, 27, 28], program.bodyDiagnostics().join('\n'));
     });
 
-    it('lets Type Declarations extend NodeMessage', async () => {
+    it('lets the code extend NodeMessage', async () => {
         const program = await EditorProgramFixture.create(packages.compiler, {
             userDir,
             tsconfig: STRICT,
-            declare: 'interface NodeMessage { payload?: { userId: number } }',
-            body: 'msg.payload?.userId.toFixed();\nmsg.payload?.nope;\nmsg.other.thing;',
+            code: 'declare global { interface NodeMessage { payload?: { userId: number } } }\n'
+                + inOnMessage('msg.payload?.userId.toFixed();\nmsg.payload?.nope;\nmsg.other.thing;'),
         });
-        assert.deepEqual(program.bodyDiagnostics().map(d => d.split(' ')[0]), ['2:14']);
+        assert.deepEqual(program.bodyDiagnostics().map(d => d.split(' ')[0]), ['4:14']);
     });
 
     it('infers set types through quick-info exactly as the deploy-time check prints them', async () => {
@@ -105,12 +111,11 @@ describe('editor declarations', () => {
             'context.global.set("g", new Map<string, number[]>());',
             'flow.set("stored", 1, "file"); flow.set(dynamicKey, 1); other.flow.set("no", 1); myflow.set("no", 1);',
         ].join('\n');
-        const libs = [{ var: 'path', module: 'path' }];
-        const program = await EditorProgramFixture.create(packages.compiler, { userDir, tsconfig: STRICT, libs, body: `declare const dynamicKey: string; declare const other: any; declare const myflow: any;\n${body}` });
-        const offsetShift = program.service.getProgram()!.getSourceFile(program.bodyPath)!.text.indexOf(body);
-        const sets = await inferContextSetsWithQuickInfo(body, async offset => program.quickInfoAt(offset + offsetShift));
+        const code = `import * as path from "path";\ndeclare const dynamicKey: string; declare const other: any; declare const myflow: any;\n${inOnMessage(body)}`;
+        const program = await EditorProgramFixture.create(packages.compiler, { userDir, tsconfig: STRICT, code });
+        const sets = await inferContextSetsWithQuickInfo(code, async offset => program.quickInfoAt(offset));
 
-        packages.addNode({ id: 'same', libs, declare: 'declare const dynamicKey: string; declare const other: any; declare const myflow: any;', func: body }, STRICT);
+        packages.addNode({ id: 'same', code }, STRICT);
         await packages.check();
         const editorRegistry = new ContextTypeRegistry();
         editorRegistry.replaceContributor('same', 'flow1', sets);
@@ -131,9 +136,9 @@ describe('editor declarations', () => {
             userDir,
             tsconfig: STRICT,
             keyTypes: { node: {}, flow: { count: 'number', u: '({ kind: "a"; x: number; }) | ({ kind: "b"; y: string; })' }, global: {} },
-            body: 'flow.get("count")!.toFixed();\nflow.get("count")!.nope;\nconst u = flow.get("u")!; u.kind; u.x;\nflow.get("unknown").anything;\nconst wrong: string = flow.get("count")!;',
+            code: inOnMessage('flow.get("count")!.toFixed();\nflow.get("count")!.nope;\nconst u = flow.get("u")!; u.kind; u.x;\nflow.get("unknown").anything;\nconst wrong: string = flow.get("count")!;\nconst [c, x] = flow.get(["count", "x"]); c.toFixed(); x.anything;'),
         });
-        assert.deepEqual(program.bodyDiagnostics().map(d => d.split(' ')[0]), ['2:20', '3:37', '5:7']);
+        assert.deepEqual(program.bodyDiagnostics().map(d => d.split(' ')[0]), ['3:20', '4:37', '6:7', '7:42']);
     });
 });
 

@@ -1,11 +1,12 @@
 import { NodeAPI } from 'node-red';
-import { builtinModuleTypeFiles, isBuiltinModule } from './module-types';
 import { DeployTypeCheckCoordinator } from './deploy-scheduler';
 import { CompilerRuntime } from './compiler';
 
 export const ADMIN_ROUTE_PREFIX = '/typescript-node';
 
-/** Serves the editor what only the runtime can compute: context key types, module typings and parsed tsconfig. */
+const text = (value: unknown) => typeof value === 'string' ? value : '';
+
+/** Serves the editor what only the runtime can compute: context key types, module typings, parsed tsconfig and converted code. */
 export function registerTypeScriptAdminRoutes(RED: NodeAPI, typeCheckService: DeployTypeCheckCoordinator, typeScriptCompiler: CompilerRuntime) {
     const canRead = RED.auth.needsPermission('typescript.read');
     const fail = (res: any) => (error: any) => res.status(500).json({ error: String(error?.message || error) });
@@ -15,21 +16,22 @@ export function registerTypeScriptAdminRoutes(RED: NodeAPI, typeCheckService: De
         res.json(typeCheckService.registry);
     });
 
-    RED.httpAdmin.get(`${ADMIN_ROUTE_PREFIX}/module-types`, canRead, (req, res) => {
-        const moduleName = String(req.query.module || '');
-        if (isBuiltinModule(moduleName)) {
-            res.json(builtinModuleTypeFiles());
-            return;
-        }
-        if (!moduleName || !typeCheckService.usesModule(moduleName)) {
-            res.status(404).json({ error: `No deployed typescript node uses module '${moduleName}'` });
-            return;
-        }
-        typeScriptCompiler.collectModuleTypes(moduleName).then(files => res.json(files), fail(res));
+    RED.httpAdmin.post(`${ADMIN_ROUTE_PREFIX}/module-imports`, canRead, (req, res) => {
+        typeScriptCompiler.collectCodeTypes(text(req.body?.code)).then(files => res.json(files), fail(res));
+    });
+
+    RED.httpAdmin.post(`${ADMIN_ROUTE_PREFIX}/convert`, canRead, (req, res) => {
+        const body = req.body || {};
+        typeScriptCompiler.convertLegacy({
+            libs: Array.isArray(body.libs) ? body.libs : [],
+            declare: text(body.declare),
+            initialize: text(body.initialize),
+            func: text(body.func),
+            finalize: text(body.finalize),
+        }).then(code => res.json({ code }), fail(res));
     });
 
     RED.httpAdmin.post(`${ADMIN_ROUTE_PREFIX}/compiler-options`, canRead, (req, res) => {
-        const tsconfig = typeof req.body?.tsconfig === 'string' ? req.body.tsconfig : '';
-        typeScriptCompiler.resolveCompilerOptions(tsconfig).then(resolved => res.json(resolved), fail(res));
+        typeScriptCompiler.resolveCompilerOptions(text(req.body?.tsconfig)).then(resolved => res.json(resolved), fail(res));
     });
 }

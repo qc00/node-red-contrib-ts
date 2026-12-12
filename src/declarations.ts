@@ -7,13 +7,10 @@ export const NODE_RED_ENV_DECLARATION_FILE_NAME = 'node-red-ts-env.d.ts';
  * The values `context`, `flow` and `global` are declared per node by `generateContextDeclarations`.
  */
 export const NODE_RED_ENV_DECLARATION_SOURCE = `
-type NodeRedImportedModule<N> = N extends { default: infer D }
-    ? (D extends null | undefined | false | 0 | '' ? N : D)
-    : N;
-
 interface NodeRedContext<M = {}> {
     get<K extends keyof M & string>(key: K): M[K] | undefined;
     get<T = any, K extends string = string>(key: K extends keyof M ? never : K): T | undefined;
+    get<const K extends readonly string[]>(keys: K): { -readonly [I in keyof K]: (K[I] extends keyof M ? M[K[I]] : any) | undefined };
     get<T = any>(keys: string[]): (T | undefined)[];
     get<T = any>(key: string, callback: (err: Error | null, value: T) => void): void;
     get<T = any>(keys: string[], callback: (err: Error | null, ...values: T[]) => void): void;
@@ -38,7 +35,6 @@ interface NodeMessage {
     topic?: string;
     [other: string]: any;
 }
-type NodeRedBaseMessage = NodeMessage;
 
 interface Message<T = any> {
     topic: string;
@@ -79,6 +75,13 @@ interface NodeRedFunctionNode {
     on(event: 'close', callback: () => void): void;
 }
 
+/** What a node's code may export; every handler is optional. */
+interface NodeRedFunctionModule {
+    onStart?(): unknown;
+    onMessage?(msg: NodeMessage, node: NodeRedFunctionNode): NodeRedSendable | void | Promise<NodeRedSendable | void>;
+    onStop?(): unknown;
+}
+
 interface NodeRedEnv {
     get(name: string): any;
 }
@@ -113,43 +116,17 @@ declare const RED: NodeRedSandboxApi;
 declare const __global: typeof globalThis;
 `;
 
+/**
+ * How each export of `NodeRedFunctionModule` is declared in a node's code, by conversion and the editor's snippets alike.
+ * The declared `void` lets `onMessage` return on some paths only, which `noImplicitReturns` rejects for an inferred return type.
+ */
+export const NODE_RED_HANDLER_SIGNATURES = {
+    onStart: 'export async function onStart()',
+    onMessage: 'export async function onMessage(msg: NodeMessage, node: NodeRedFunctionNode): Promise<NodeRedSendable | void>',
+    onStop: 'export async function onStop()',
+} as const;
+
 export interface ModuleLib {
     var: string;
     module: string;
-}
-
-const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
-
-export function usableModuleLibs(libs: ModuleLib[] | undefined): ModuleLib[] {
-    return (libs || []).filter(lib => lib && lib.module && IDENTIFIER_PATTERN.test(lib.var || ''));
-}
-
-export interface ServerModuleImports {
-    /** One `import * as y from 'x'` per line; gives `y` its type namespace. */
-    imports: string;
-    /** Wrapper parameters shadowing each import with the value the runtime injects. */
-    parameters: string[];
-}
-
-export function generateServerModuleImports(libs: ModuleLib[] | undefined): ServerModuleImports {
-    const usable = usableModuleLibs(libs);
-    return {
-        imports: usable.map(lib => `import * as ${lib.var} from ${JSON.stringify(lib.module)};\n`).join(''),
-        parameters: usable.map(lib => `${lib.var}: NodeRedImportedModule<typeof import(${JSON.stringify(lib.module)})>`),
-    };
-}
-
-/**
- * A module declaration file that makes `y` global for the editor's bare function body:
- * the alias carries the type namespace, the const carries the value the runtime injects.
- */
-export function generateEditorModuleDeclaration(lib: ModuleLib): string {
-    return [
-        `import * as __ns from ${JSON.stringify(lib.module)};`,
-        'declare global {',
-        `    export import ${lib.var} = __ns;`,
-        `    const ${lib.var}: NodeRedImportedModule<typeof __ns>;`,
-        '}',
-        '',
-    ].join('\n');
 }

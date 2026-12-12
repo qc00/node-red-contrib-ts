@@ -1,6 +1,6 @@
 import type { TypeCheckProgressSink } from './type-checker';
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot } from './context-types';
-import type { NodeSourceDefinition } from './node-source';
+import type { NodeSourceDefinition } from './type-checker';
 
 export interface TypeCheckRequestTarget {
     /** Unique per running node; several subflow instances share one definition id. */
@@ -10,7 +10,8 @@ export interface TypeCheckRequestTarget {
 }
 
 export interface TypeCheckNodeRegistration {
-    definition: NodeSourceDefinition;
+    /** A promise while the node's code is still being converted from the four-section form. */
+    definition: NodeSourceDefinition | Promise<NodeSourceDefinition>;
     tsconfig: string | undefined;
     log(message: string): void;
     warn(message: string): void;
@@ -48,13 +49,6 @@ export class DeployTypeCheckCoordinator {
     register(instanceId: string, registration: TypeCheckNodeRegistration) { this.registrations.set(instanceId, registration); }
     unregister(instanceId: string) { this.registrations.delete(instanceId); }
 
-    usesModule(moduleName: string): boolean {
-        for (const registration of this.registrations.values()) {
-            if (registration.definition.libs.some(lib => lib.module === moduleName)) return true;
-        }
-        return false;
-    }
-
     /** The registry of the last completed batch. */
     get registry(): ContextTypeRegistry { return this.latestRegistry; }
 
@@ -81,11 +75,14 @@ export class DeployTypeCheckCoordinator {
 
     private async runBatch(rev: string | undefined) {
         const batch = new Map(this.registrations);
-        const targets: TypeCheckRequestTarget[] = [...batch].map(([instanceId, registration]) => ({
-            instanceId,
-            definition: registration.definition,
-            tsconfig: registration.tsconfig,
-        }));
+        const targets: TypeCheckRequestTarget[] = [];
+        for (const [instanceId, registration] of batch) {
+            try {
+                targets.push({ instanceId, definition: await registration.definition, tsconfig: registration.tsconfig });
+            } catch {
+                // The node reports its own conversion failure and has no code to check.
+            }
+        }
 
         const currentRegistration = (id: string) => {
             const registration = batch.get(id);

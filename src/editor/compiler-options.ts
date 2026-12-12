@@ -29,8 +29,10 @@ export async function applyCompilerOptionsToMonaco(tsconfigText: string | undefi
     if (request !== latestRequest) return;
     // Type roots are directories on the runtime's disk; the editor gets Node's types from Node-RED instead.
     const { types, typeRoots, ...options } = response.options;
-    // Monaco's own default; without it the worker rejects models whose URI has no .ts extension.
-    monacoTypeScriptApi().typescriptDefaults.setCompilerOptions({ ...options, allowNonTsExtensions: true });
+    // `allowNonTsExtensions` is Monaco's own default; without it the worker rejects models whose URI has no .ts extension.
+    // Monaco's worker reads any other extension, `.mts` and `.d.mts` included, as JavaScript when `allowJs` is set; 
+    // the editor never loads JavaScript files.
+    monacoTypeScriptApi().typescriptDefaults.setCompilerOptions({ ...options, allowNonTsExtensions: true, allowJs: false });
 }
 
 declare const RED: any;

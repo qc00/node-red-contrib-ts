@@ -19,8 +19,8 @@ npm install node-red-contrib-ts
   - Includes types for imported modules if correctly installed
   - Tracks types of data saved into contexts
   - Custom `tsconfig`
-- **Custom Type Declarations** - Define your own TypeScript interfaces and types
-- **Async/Await Ready** - Your code runs in an async function context
+- **One TypeScript module per node** - Imports, your own types and the `onStart` / `onMessage` / `onStop` handlers in one editor
+- **Async/Await Ready** - Handlers can be `async`, and top-level `await` works
 - **Two Execution Modes** - Function mode (fast) or VM mode (secure)
 
 ![TypeScript Node](screenshots/node.png)
@@ -38,11 +38,24 @@ Benchmark results for 500,000 executions:
 
 ![Performance Benchmark](screenshots/benchmark.png)
 
+### The code
+
+A node's code is one TypeScript module on the **Code** tab.
+It may export three handlers, all optional:
+
+- `onStart()` runs when the node starts;
+- `onMessage(msg, node)` runs for every message, and what it returns is sent, as in a function node; it can also return nothing and send with `node.send`;
+- `onStop()` runs when the node stops.
+
+Typing `onStart`, `onMessage` or `onStop` offers the handler with its signature.
+
+Top-level code runs once when the node starts, before `onStart`, so module variables can hold state shared by the handlers.
+`node`, `context`, `flow`, `global`, `env`, `RED` and the timers are available everywhere; the `node` passed to `onMessage` sends and completes for that message.
+
 ### Example
 
 **API call with custom types:**
 ```typescript
-// Type Declarations tab
 interface ApiResponse {
     data: {
         id: number;
@@ -55,39 +68,42 @@ interface ApiResponse {
     };
 }
 
-interface NodeMessage {
-    payload?: {
+interface UserQuery extends NodeMessage {
+    payload: {
         userId: number;
         filter?: string;
     };
 }
-```
 
-```typescript
-// On Message tab
-try {
-    const apiKey = env.get('API_KEY');
-    const { userId, filter } = msg.payload;
-    
-    const response = await fetch(`https://api.example.com/users/${userId}/data`, {
-        headers: { 'Authorization': `Bearer ${apiKey}` }
-    });
-    
-    if (!response.ok) {
-        throw new Error(`API error: ${response.status}`);
+export async function onMessage(msg: UserQuery, node: NodeRedFunctionNode): Promise<NodeRedSendable | void> {
+    try {
+        const apiKey = env.get('API_KEY');
+        const { userId, filter } = msg.payload;
+
+        const response = await fetch(`https://api.example.com/users/${userId}/data`, {
+            headers: { 'Authorization': `Bearer ${apiKey}` }
+        });
+
+        if (!response.ok) {
+            throw new Error(`API error: ${response.status}`);
+        }
+
+        const apiData: ApiResponse = await response.json();
+        return { ...msg, payload: apiData.data.filter(item => filter ? item.name.includes(filter) : true) };
+    } catch (error) {
+        node.error(error.message);
+        return null;
     }
-    
-    const apiData: ApiResponse = await response.json();
-    msg.payload = apiData.data.filter(item => 
-        filter ? item.name.includes(filter) : true
-    );
-    
-    return msg;
-} catch (error) {
-    node.error(error.message);
-    return null;
 }
 ```
+
+### Nodes from earlier versions
+
+A node saved with the earlier On Start / On Message / On Stop, Type Declarations and Modules tabs is converted to a module when its edit dialog opens, and its old fields are replaced once it is saved.
+Until then it is converted the same way each time it starts, so it keeps running unchanged.
+Each old tab becomes the indented body of its handler, and empty tabs are left out; lines inside multi-line strings keep their text.
+Each module becomes a default import when it has a default export, and a namespace import otherwise, which gives the value the old Modules tab injected.
+A type written as `y.SomeType` for a module that became a default import has to be imported by name instead.
 
 ### Type Checking
 
@@ -98,6 +114,7 @@ and likely embeds an older version of TypeScript.
 Checking again on the server also catches changes directly made to the flow file or after dependency upgrades.
 
 The deploy-time check never stops a node from running: problems are reported as warnings on the node.
+Exported handlers whose signatures do not fit are reported too, as are problems of the configuration itself, such as a missing `types` entry.
 
 #### tsconfig
 
@@ -114,19 +131,13 @@ Add a `typescript-config` node from the **tsconfig** field on the Setup tab and 
 
 Only `compilerOptions` is used, and options that control output files are ignored.
 
-#### Module types
+#### Imports
 
-A module imported as variable `y` is typed as if the code started with `import * as y from 'module'`, so its types are available as `y.SomeType`:
+Imports are type-checked and loaded the way Node loads ES modules: a default import of a CommonJS package is its `module.exports`.
+`import type` imports and imports used only as types need no installed JavaScript.
+Modules are imported only at the top of the code; Node-RED installs them on deploy like a function node's modules.
 
-```typescript
-// Modules: path as "path"
-const parsed: path.ParsedPath = path.parse(msg.filename);
-```
-
-For a package with a default export, the import variable `y` reflects the value & type of that default export.
-
-In the editor, types of npm modules appear if the relevant package installed on the Node RED server
-and a node using it has been deployed once.
+In the editor, the types of an imported package appear once it is installed on the Node-RED server.
 
 #### Typed context
 
@@ -147,6 +158,8 @@ so only the common fields can be used without a check.
 Keys that are not tracked (e.g. set by other node types) are untyped, as before;
 use `flow.get<MyType>('key')` to state the type explicitly.
 
+`flow.get(['a', 'b'])` returns one tracked type per key, in order.
+
 The editor shows the types of the last deploy and updates them for the node being edited as you type.
 
 #### The TypeScript compiler
@@ -163,7 +176,6 @@ so the editor and the deploy-time check can differ on newer language features.
 
 - **IntelliSense** - Auto-completion for available context variables with precise type definitions
 - **TypeScript Validation** - Real-time error checking with Node-RED context awareness
-- **Smart Error Filtering** - Automatically ignores await/return errors for seamless Node-RED integration
 - **Syntax Highlighting** - Full TypeScript syntax support
 - **Template Code** - Helpful starter template for new nodes
 

@@ -3,62 +3,14 @@
         .func-tabs-row {
             margin-bottom: 0;
         }
-        #node-input-libs-container-row .red-ui-editableList-container {
-            padding: 0px;
-        }
-        #node-input-libs-container-row .red-ui-editableList-container li {
-            padding:0px;
-        }
-        #node-input-libs-container-row .red-ui-editableList-item-remove {
-            right: 5px;
-        }
-        #node-input-libs-container-row .red-ui-editableList-header {
-            display: flex;
-            background: var(--red-ui-tertiary-background);
-            padding-right: 75px;
-            border-top-left-radius: 3px;
-            border-top-right-radius: 3px;
-        }
-        #node-input-libs-container-row .red-ui-editableList-header > div {
-            flex-grow: 1;
-        }
-        .node-libs-entry {
-            display: flex;
-        }
-        .node-libs-entry .red-ui-typedInput-container {
-            border-radius: 0;
-            border: none;
-        }
-        .node-libs-entry .red-ui-typedInput-type-select {
-            border-radius: 0 !important;
-            height: 34px;
-        }
-        .node-libs-entry > span > input[type=text] {
-            border-radius: 0;
-            border-top-color: var(--red-ui-form-background);
-            border-bottom-color: var(--red-ui-form-background);
-            border-right-color: var(--red-ui-form-background);
-        }
-        .node-libs-entry > span {
-            flex-grow: 1;
-            width: 50%;
-            position: relative;
-        }
-        .node-libs-entry span .node-input-libs-var, .node-libs-entry span .red-ui-typedInput-container {
-            width: 100%;
-        }
-        .node-libs-entry > span > span > i {
-            display: none;
-        }
-        .node-libs-entry > span > span.input-error > i {
-            display: inline;
-        }
     </style>
-    <input type="hidden" id="node-input-func">
+    <input type="hidden" id="node-input-code">
     <input type="hidden" id="node-input-noerr">
-    <input type="hidden" id="node-input-finalize">
-    <input type="hidden" id="node-input-initialize">
     <input type="hidden" id="node-input-updated">
+    <!-- The fields of the four-section form, kept until the node's converted code is saved. -->
+    <input type="hidden" id="node-input-func">
+    <input type="hidden" id="node-input-initialize">
+    <input type="hidden" id="node-input-finalize">
     <input type="hidden" id="node-input-declare">
 
     <div class="form-row">
@@ -93,47 +45,12 @@
                 <label for="node-input-tsconfig"><i class="fa fa-sliders"></i> tsconfig</label>
                 <input type="text" id="node-input-tsconfig">
             </div>
-
-            <div class="form-row node-input-libs-row hide node-text-editor-row" style="position:relative; margin-top: 10px;">
-                <label for="node-input-declare" style="width: 200px;"><i class="fa fa-code"></i> Type Declarations</label>
-                <div style="height: 70px; min-height:70px;" class="node-text-editor" id="node-input-declare-editor"></div>
-                <div style="position: absolute; right:0; bottom: calc(100% - 20px); z-Index: 10;">
-                    <button type="button" id="node-reset-declare" class="red-ui-button red-ui-button-small" style="margin-right: 5px;" title="Auto-detect message types from previous nodes">
-                        <i class="fa fa-magic"></i><span> Reset</span>
-                    </button>
-                    <button type="button" id="node-declare-expand-js" class="red-ui-button red-ui-button-small"><i class="fa fa-expand"></i></button>
-                </div>
-            </div>
-            
-            <div class="form-row node-input-libs-row hide" style="margin-bottom: 0px;">
-                <label><i class="fa fa-cubes"></i> <span data-i18n="node-red:function.label.modules"></span></label>
-            </div>
-            <div class="form-row node-input-libs-row hide" id="node-input-libs-container-row" style="position: relative;">
-                <ol id="node-input-libs-container"></ol>
-                <button type="button" id="node-add-default-modules" class="red-ui-button red-ui-button-small" style="position: absolute; right: 0; bottom: 0;" title="Add default modules">
-                    <i class="fa fa-cubes"></i><span> Add Defaults</span>
-                </button>
-            </div>
-        </div>
-
-        <div id="func-tab-init" style="display:none">
-            <div class="form-row node-text-editor-row" style="position:relative">
-                <div style="height: 250px; min-height:150px;" class="node-text-editor" id="node-input-init-editor" ></div>
-                <div style="position: absolute; right:0; bottom: calc(100% - 20px); z-Index: 10;"><button type="button" id="node-init-expand-js" class="red-ui-button red-ui-button-small"><i class="fa fa-expand"></i></button></div>
-            </div>
         </div>
 
         <div id="func-tab-body" style="display:none">
             <div class="form-row node-text-editor-row" style="position:relative">
-                <div style="height: 220px; min-height:150px;" class="node-text-editor" id="node-input-func-editor" ></div>
+                <div style="height: 220px; min-height:150px;" class="node-text-editor" id="node-input-code-editor" ></div>
                 <div style="position: absolute; right:0; bottom: calc(100% - 20px); z-Index: 10;"><button type="button" id="node-function-expand-js" class="red-ui-button red-ui-button-small"><i class="fa fa-expand"></i></button></div>
-            </div>
-        </div>
-
-        <div id="func-tab-finalize" style="display:none">
-            <div class="form-row node-text-editor-row" style="position:relative">
-                <div style="height: 250px; min-height:150px;" class="node-text-editor" id="node-input-finalize-editor" ></div>
-                <div style="position: absolute; right:0; bottom: calc(100% - 20px); z-Index: 10;"><button type="button" id="node-finalize-expand-js" class="red-ui-button red-ui-button-small"><i class="fa fa-expand"></i></button></div>
             </div>
         </div>
 
