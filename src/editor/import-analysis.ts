@@ -58,11 +58,6 @@ export class CodeImportAnalysisTracker {
         return this.latestAnswer?.code === code ? this.latestAnswer.imports : undefined;
     }
 
-    /** The next answer reports its imports as changed, e.g. after a deploy may have installed packages. */
-    forgetImportSet() {
-        this.previousImportSetKey = undefined;
-    }
-
     dispose() {
         clearTimeout(this.timer);
         this.latestRequest.abort(SUPERSEDED_ABORT_STATUS);

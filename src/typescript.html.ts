@@ -1,25 +1,17 @@
-import { moduleTypeLoader, requestCodeImports, requestLegacyConversion } from './editor/module-types';
-import { requestFailureReason } from './editor/admin-requests';
+import { moduleTypeLoader } from './editor/module-types';
 import { NODE_RED_HANDLER_SIGNATURES } from './declarations';
 import { applyNodeCompilerOptions, registerCompilerConfigNode } from './editor/compiler-options';
-import { configMonaco } from './editor/setup';
-import { contextTypeStore, scheduleContextInference, cancelContextInference } from './editor/context-types';
-import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './editor/import-analysis';
-import { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './editor/edit-dialog';
+import { contextTypeStore } from './editor/context-types';
+import { TypeScriptNodeEditDialogSession } from './editor/dialog-sessions';
 
 
 declare const RED: any;
-declare const window: typeof globalThis & {
-    monaco: any;
-    currentNodeInstance: any;
-};
 
 
 RED.events.on("flows:loaded", () => contextTypeStore.refresh());
 RED.events.on("deploy", () => {
     contextTypeStore.refresh();
     moduleTypeLoader.forgetUntyped();
-    window.currentNodeInstance?.importsTracker?.forgetImportSet();
 });
 if (RED.nodes.version && RED.nodes.version()) contextTypeStore.refresh();
 
@@ -81,18 +73,6 @@ function getLabel(this: any) {
     return "typescript";
 }
 
-function onTsEditorReady(editor: any) {
-    if (editor.type !== "monaco") {
-        console.warn("[TS] configTsEditor editor type is not Monaco:", editor.type);
-        return;
-    }
-    try {
-        configMonaco(editor);
-    } catch (error) {
-        console.error("[TS] configTsEditor Monaco configuration error:", error);
-    }
-}
-
 function configTsEditor(options: any) {
     return {
         ...options,
@@ -114,19 +94,7 @@ function configTsEditor(options: any) {
             setInterval: true,
             clearInterval: true,
         },
-        onready: onTsEditorReady,
     };
-}
-
-function setEditor(editor: any) {
-    if (editor.type === "monaco") {
-        // Fallback to setTimeout since onready callback isn't being triggered
-        setTimeout(() => {
-            onTsEditorReady(editor);
-        }, 100);
-    } else {
-        console.warn("[TS] setEditor unknown editor type:", editor.type);
-    }
 }
 
 RED.events.on("runtime-state", function (event) {
@@ -148,51 +116,6 @@ if (settingsAllowList || settingsDenyList) {
 }
 installAllowList = RED.utils.parseModuleList(installAllowList);
 installDenyList = RED.utils.parseModuleList(installDenyList);
-
-/** The expanded editor is created by Node-RED inside its own tray, so it is found among Monaco's editors once it exists. */
-function configExpandedTsEditors() {
-    const editors = window.monaco?.editor?.getEditors?.() || [];
-    for (const editor of editors) {
-        const model = editor.getModel();
-        if (model && model.getLanguageId() === "typescript" && !model.uri.path.endsWith(".mts")) {
-            configMonaco(editor);
-        }
-    }
-}
-
-/** `libs` lists what Node-RED installs on deploy, so it follows the code's runtime imports. */
-function libsOf(imports: { runtime: string[] }) {
-    return imports.runtime.map(module => ({ var: "", module }));
-}
-
-const TYPINGS_FOOTER_STATUS = "typings" as EditDialogFooterStatusSource;
-
-function prepareImportsOfDialog(node: any) {
-    const tray = $("#node-input-code-editor").closest(".red-ui-tray");
-    const footerStatus = new EditDialogFooterStatusView(tray);
-    const tracker = new CodeImportAnalysisTracker(requestCodeImports, (_imports, code) => {
-        moduleTypeLoader.load(code).then(() => footerStatus.clear(TYPINGS_FOOTER_STATUS), error => {
-            console.warn("[TS] Loading the typings of the node's imports failed:", error);
-            footerStatus.show(TYPINGS_FOOTER_STATUS, `Could not load the typings of the imports (${requestFailureReason(error)}).`);
-        });
-    });
-    const importAnalysis = new ImportAnalysisPreSaveAction(tracker, () => node.codeReady && node.editor ? node.editor.getValue() : undefined, footerStatus);
-    node.importsTracker = tracker;
-    node.importAnalysisPreSaveAction = importAnalysis;
-    node.preSaveActionRunner = new EditDialogPreSaveActionRunner(tray, [importAnalysis]);
-}
-
-function disposeImportsOfDialog(node: any) {
-    node.importsTracker?.dispose();
-    node.preSaveActionRunner?.dispose();
-    delete node.importsTracker;
-    delete node.importAnalysisPreSaveAction;
-    delete node.preSaveActionRunner;
-}
-
-function analyseInBackground(node: any, code: string) {
-    node.importsTracker?.analyse(code).catch((error: any) => console.warn("[TS] Reading the node's imports failed:", error));
-}
 
 const CONVERTING_TEXT = "// Converting this node's code to a module...\n";
 const LEGACY_FUNC_DEFAULT = "\nreturn msg;";
@@ -252,23 +175,17 @@ RED.nodes.registerType("typescript", {
     },
     oneditprepare: function (this: any) {
         var that = this;
-        window.currentNodeInstance = this;
 
         var tabs = RED.tabs.create({
             id: "func-tabs",
             onchange: function (tab: any) {
                 $("#func-tabs-content").children().hide();
                 $("#" + tab.id).show();
-                if ($("#" + tab.id).find(".monaco-editor").length && that.editor) {
-                    if (that.editor.type === "monaco") {
-                        try {
-                            configMonaco(that.editor);
-                        } catch (error) {
-                            console.warn("[TS] Failed to refresh Monaco TypeScript on tab change:", error);
-                        }
-                    }
+                const session: TypeScriptNodeEditDialogSession | undefined = that.dialogSession;
+                if ($("#" + tab.id).find(".monaco-editor").length && session) {
+                    session.configureCodeEditor();
                     RED.tray.resize();
-                    that.editor.focus();
+                    session.editor.focus();
                 }
             },
         });
@@ -346,32 +263,14 @@ RED.nodes.registerType("typescript", {
             extraLibs: [],
         }));
         editor.__stateId = this.id + "/editor";
-        setEditor(editor);
-        this.editor = editor;
-
-        // A node saved before its code became one module keeps its old fields until the converted code is saved.
-        this.codeReady = !!existingCode;
-        prepareImportsOfDialog(this);
-        if (!existingCode) {
-            requestLegacyConversion(legacy).then(code => {
-                if (that.editor !== editor) return;
-                editor.setValue(code, -1);
-                that.codeReady = true;
-                analyseInBackground(that, code);
-            }, error => {
-                if (that.editor !== editor) return;
-                const reason = requestFailureReason(error);
-                editor.setValue(`// Could not convert this node's code to a module: ${reason}\n// Saving keeps the old code.\n`, -1);
-                RED.notify(`typescript: could not convert the node's code to a module: ${reason}`, "error");
-            });
-        } else {
-            analyseInBackground(this, existingCode);
-        }
+        const tray = $("#node-input-code-editor").closest(".red-ui-tray");
+        const session = new TypeScriptNodeEditDialogSession(this, editor, tray, existingCode ? undefined : legacy);
+        this.dialogSession = session;
 
         RED.library.create({
             url: "functions", // where to get the data from
             type: "function", // the type of object the library is for
-            editor: this.editor, // the field name the main text body goes to
+            editor, // the field name the main text body goes to
             mode: "ace/mode/nrjavascript",
             fields: ["name", "outputs", "timeout"],
             ext: "js",
@@ -380,17 +279,20 @@ RED.nodes.registerType("typescript", {
         $("#node-function-expand-js").on("click", function (e: any) {
             e.preventDefault();
             editor.saveView(`inside function-expandButtonClickHandler ${editor.__stateId}`);
+            session.watchExpandedEditor();
             RED.editor.editJavaScript(configTsEditor({
                 value: editor.getValue(),
                 width: "Infinity",
                 stateId: editor.__stateId,
                 focus: true,
                 cancel: function () {
+                    session.stopWatchingExpandedEditor();
                     setTimeout(function () {
                         editor.focus();
                     }, 250);
                 },
                 complete: function (v, _cursor) {
+                    session.stopWatchingExpandedEditor();
                     editor.setValue(v, -1);
                     setTimeout(function () {
                         editor.restoreView();
@@ -399,66 +301,21 @@ RED.nodes.registerType("typescript", {
                 },
                 extraLibs: [],
             }));
-            for (const delayMs of [100, 500]) {
-                setTimeout(configExpandedTsEditors, delayMs);
-            }
         });
         RED.popover.tooltip($("#node-function-expand-js"), tr("common.label.expand"));
 
-        contextTypeStore.checkpoint();
         $("#node-input-tsconfig").on("change", applyNodeCompilerOptions);
         applyNodeCompilerOptions();
-
-        editor.getSession().on("change", () => {
-            scheduleContextInference(that);
-            if (!that.codeReady) return;
-            that.importAnalysisPreSaveAction?.codeChanged();
-            that.importsTracker?.schedule(editor.getValue());
-        });
-        scheduleContextInference(that);
     },
     oneditsave: function (this: any) {
-        var node = this;
-        cancelContextInference();
-        contextTypeStore.commit();
-
-        // Update timestamp to invalidate compilation cache
-        $("#node-input-updated").val(Date.now());
-
-        const editor = node.editor;
-        let noerr = 0;
-        for (const annotation of editor.getSession().getAnnotations()) {
-            if (annotation.type === "error") noerr++;
-        }
-        $("#node-input-noerr").val(noerr);
-        this.noerr = noerr;
-
-        if (node.codeReady) {
-            const code = editor.getValue();
-            $("#node-input-code").val(code);
-            for (const legacyField of ["func", "initialize", "finalize", "declare"]) $("#node-input-" + legacyField).val("");
-            const imports = node.importsTracker?.importsOf(code);
-            if (imports) {
-                node.libs = libsOf(imports);
-            } else if (!node.importAnalysisPreSaveAction?.savesWithoutImports(code)) {
-                RED.notify("typescript: the node was saved before its imports were read, so its modules list was not updated.", "warning");
-            }
-        }
-
-        disposeImportsOfDialog(node);
-        editor.destroy();
-        delete node.editor;
+        this.dialogSession.save();
     },
     oneditcancel: function (this: any) {
-        cancelContextInference();
-        contextTypeStore.rollback();
-        disposeImportsOfDialog(this);
-        this.editor.destroy();
-        delete this.editor;
+        this.dialogSession.cancel();
     },
     // The Delete button of the edit dialog closes it without calling oneditcancel.
     oneditdelete: function (this: any) {
-        if (this.editor) this._def.oneditcancel.call(this);
+        if (this.dialogSession) this._def.oneditcancel.call(this);
     },
     oneditresize: function (this: any, size: any) {
         var rows = $("#dialog-form>div:not(.node-text-editor-row)");
@@ -472,7 +329,7 @@ RED.nodes.registerType("typescript", {
         $("#dialog-form .node-text-editor").css("height", height + "px");
 
         $("#node-input-code-editor").css("height", ((size.height || 0) - 75) + "px");
-        if (this.editor) this.editor.resize();
+        this.dialogSession?.editor.resize();
     },
     onadd: function (this: any) {
         if (this.name === "_DEFAULT_") {

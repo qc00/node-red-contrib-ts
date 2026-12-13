@@ -34,14 +34,8 @@ it('closes the edit dialog state when the node is deleted from its dialog', () =
     };
     runInNewContext(script, { RED, window: {}, console, setTimeout, clearTimeout, AbortController });
     const definition = nodes.get('typescript');
-    const destroyed: string[] = [];
-    const editor = (name: string) => ({ destroy: () => destroyed.push(name) });
-    const disposable = (name: string) => ({ dispose: () => destroyed.push(name) });
-    const open: any = { _def: definition, editor: editor('editor'), importsTracker: disposable('tracker'), preSaveActionRunner: disposable('runner') };
-    definition.oneditdelete.call(open);
-    assert.deepEqual(destroyed, ['tracker', 'runner', 'editor']);
-    assert.equal(open.editor, undefined);
-    assert.equal(open.importsTracker, undefined);
-    assert.equal(open.preSaveActionRunner, undefined);
+    let cancelled = 0;
+    definition.oneditdelete.call({ _def: definition, dialogSession: { cancel: () => { cancelled++; } } });
+    assert.equal(cancelled, 1);
     definition.oneditdelete.call({ _def: definition });
 });

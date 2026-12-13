@@ -3,7 +3,6 @@ import { NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS } from './admin-requests';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 declare const RED: any;
-declare const window: any;
 
 type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[] }>;
 
@@ -71,10 +70,9 @@ export const contextTypeStore = new EditorContextTypeStore();
 
 const CONTEXT_DECLARATIONS_PATH = 'file:///node-red-ts-context.d.ts';
 
-/** Declares the context key types the open node can `get`. */
-export function applyContextDeclarations() {
-    const node = window.currentNodeInstance;
-    if (node) setExtraLib(contextTypeStore.declarationsFor(node.id, node.z || ''), CONTEXT_DECLARATIONS_PATH);
+/** Declares the context key types `node` can `get`. */
+export function applyContextDeclarations(node: { id: string; z?: string }) {
+    setExtraLib(contextTypeStore.declarationsFor(node.id, node.z || ''), CONTEXT_DECLARATIONS_PATH);
 }
 
 export interface ContextSetCallSite {
@@ -200,9 +198,6 @@ export async function inferContextSetsWithQuickInfo(
     return sets;
 }
 
-const CONTEXT_INFERENCE_DELAY_MS = 800;
-let latestContextInference = new AbortController();
-
 async function quickInfoTextAt(editor: any, offset: number): Promise<string | undefined> {
     const model = editor.getModel();
     if (!model || model.getLanguageId() !== "typescript") return undefined;
@@ -212,28 +207,7 @@ async function quickInfoTextAt(editor: any, offset: number): Promise<string | un
     return quickInfo?.displayParts?.map((part: any) => part.text).join("");
 }
 
-/** Re-derives what the open node stores in context from its code and refreshes the `get` types. */
-async function inferOpenNodeContextSets(node: any, signal: AbortSignal) {
-    const editor = node.editor;
-    if (!editor || editor.type !== "monaco") return;
-    const text = editor.getValue();
-    const sets = await inferContextSetsWithQuickInfo(text, offset => quickInfoTextAt(editor, offset), signal);
-    if (signal.aborted || window.currentNodeInstance !== node || node.editor !== editor
-        || editor.getValue() !== text) return;
-    contextTypeStore.replaceContributor(node.id, node.z || "", sets);
-    applyContextDeclarations();
+/** Infers the types stored by the `set` calls in `code`, the text of a Monaco editor, from its TypeScript worker. */
+export function inferContextSetsInEditor(editor: any, code: string, signal: AbortSignal): Promise<InferredContextSet[]> {
+    return inferContextSetsWithQuickInfo(code, offset => quickInfoTextAt(editor, offset), signal);
 }
-
-// Each call site costs a round trip to the TypeScript worker and a changed declaration
-// re-validates every open model, so inference waits for a pause in typing.
-export function scheduleContextInference(node: any) {
-    latestContextInference.abort();
-    latestContextInference = new AbortController();
-    const { signal } = latestContextInference;
-    const timer = setTimeout(() => {
-        inferOpenNodeContextSets(node, signal).catch(error => console.warn("[TS] Context type inference failed:", error));
-    }, CONTEXT_INFERENCE_DELAY_MS);
-    signal.addEventListener('abort', () => clearTimeout(timer));
-}
-
-export function cancelContextInference() { latestContextInference.abort(); }

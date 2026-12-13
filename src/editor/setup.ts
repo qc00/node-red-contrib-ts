@@ -1,5 +1,4 @@
 import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_HANDLER_SIGNATURES, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
-import { applyContextDeclarations } from './context-types';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 declare const window: any;
@@ -80,7 +79,6 @@ export function configMonaco(editor: any) {
     followNodeRedTypeLibs(mts);
     registerHandlerSnippets(model => model.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION));
     setExtraLib(`${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`, envDeclarePath);
-    applyContextDeclarations();
 
     tsConfig.setDiagnosticsOptions({
         noSemanticValidation: false,

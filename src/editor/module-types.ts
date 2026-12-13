@@ -8,8 +8,8 @@ const BUILTIN_REFERENCE_PATTERN = /(?:from\s+|import\(\s*)["'](?:node:)?([a-z_/]
 const MAX_BUILTIN_DECLARATION_FILES = 60;
 
 /** Asks the runtime to turn a node's old Modules, Type Declarations and On Start/Message/Stop fields into one module. */
-export async function requestLegacyConversion(legacy: Record<string, unknown>): Promise<string> {
-    return (await postJson<{ code: string }>('typescript-node/convert', legacy)).code;
+export function requestLegacyConversion(legacy: Record<string, unknown>): JQuery.jqXHR<{ code: string }> {
+    return postJson<{ code: string }>('typescript-node/convert', legacy);
 }
 
 /** The module specifiers a node's code imports, read by the runtime's compiler. */

@@ -76,9 +76,6 @@ describe('CodeImportAnalysisTracker', () => {
         await tracker.analyse('b,a, body edit');
         await tracker.analyse('a,c');
         assert.deepEqual(changes, ['a,b', 'a,c']);
-        tracker.forgetImportSet();
-        await tracker.analyse('a,c, other edit');
-        assert.deepEqual(changes, ['a,b', 'a,c', 'a,c, other edit']);
     });
 
     it('rejects when the request fails and keeps no answer', async () => {
