@@ -3,7 +3,7 @@ import type { API } from 'typescript/async';
 import type { ContextTypeRegistrySnapshot } from './context-types';
 import type { TypeCheckRequestTarget } from './deploy-scheduler';
 import { DeployTypeChecker, TypeCheckProgressSink } from './type-checker';
-import { collectCodeTypeFiles, CodeModuleTypeFiles, readCodeImports } from './module-types';
+import { collectCodeTypeFiles, CodeModuleTypeFiles, NodeCodeImports, readCodeImports } from './module-types';
 import { convertLegacyNode, LegacyNodeSections } from './legacy-conversion';
 import { CompilerOptionValues, ResolvedCompilerOptions, resolveCompilerOptions } from './compiler-options';
 
@@ -195,6 +195,10 @@ export class Compiler {
         });
     }
 
+    readImports(code: string): Promise<NodeCodeImports> {
+        return this.use(compiler => readCodeImports(compiler, code, this.userDir));
+    }
+
     collectCodeTypes(code: string): Promise<CodeModuleTypeFiles> {
         return this.use(compiler => collectCodeTypeFiles(compiler, code, this.userDir));
     }
@@ -292,6 +296,10 @@ export class CompilerRuntime {
 
     convertLegacy(legacy: LegacyNodeSections) {
         return this.getCompiler().convertLegacy(legacy);
+    }
+
+    readImports(code: string) {
+        return this.getCompiler().readImports(code);
     }
 
     collectCodeTypes(code: string) {

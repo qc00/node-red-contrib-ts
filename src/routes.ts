@@ -6,7 +6,7 @@ export const ADMIN_ROUTE_PREFIX = '/typescript-node';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 
-/** Serves the editor what only the runtime can compute: context key types, module typings, parsed tsconfig and converted code. */
+/** Serves the editor what only the runtime can compute: context key types, the code's imports, module typings, parsed tsconfig and converted code. */
 export function registerTypeScriptAdminRoutes(RED: NodeAPI, typeCheckService: DeployTypeCheckCoordinator, typeScriptCompiler: CompilerRuntime) {
     const canRead = RED.auth.needsPermission('typescript.read');
     const fail = (res: any) => (error: any) => res.status(500).json({ error: String(error?.message || error) });
@@ -17,6 +17,10 @@ export function registerTypeScriptAdminRoutes(RED: NodeAPI, typeCheckService: De
     });
 
     RED.httpAdmin.post(`${ADMIN_ROUTE_PREFIX}/module-imports`, canRead, (req, res) => {
+        typeScriptCompiler.readImports(text(req.body?.code)).then(imports => res.json(imports), fail(res));
+    });
+
+    RED.httpAdmin.post(`${ADMIN_ROUTE_PREFIX}/module-types`, canRead, (req, res) => {
         typeScriptCompiler.collectCodeTypes(text(req.body?.code)).then(files => res.json(files), fail(res));
     });
 

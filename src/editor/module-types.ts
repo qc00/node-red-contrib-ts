@@ -13,9 +13,19 @@ function postJson<T>(url: string, body: unknown): Promise<T> {
     });
 }
 
+/** The runtime's own error message for a failed admin request, else the HTTP status text. */
+export function requestFailureReason(error: any): string {
+    return error?.responseJSON?.error || error?.statusText || String(error);
+}
+
 /** Asks the runtime to turn a node's old Modules, Type Declarations and On Start/Message/Stop fields into one module. */
 export async function requestLegacyConversion(legacy: Record<string, unknown>): Promise<string> {
     return (await postJson<{ code: string }>('typescript-node/convert', legacy)).code;
+}
+
+/** The module specifiers a node's code imports, read by the runtime's compiler. */
+export function requestCodeImports(code: string): Promise<NodeCodeImports> {
+    return postJson<NodeCodeImports>('typescript-node/module-imports', { code });
 }
 
 /** Registers the typings of what a node's code imports with Monaco: Node built-ins from Node-RED, packages from the runtime. */
@@ -23,9 +33,9 @@ export class EditorModuleTypeLoader {
     private builtinFilesRequested = new Set<string>();
     private builtinModules = new Set<string>();
 
-    /** Resolves with the code's imports once their typings are registered. */
-    async load(code: string): Promise<NodeCodeImports> {
-        const result = await postJson<CodeModuleTypeFiles>('typescript-node/module-imports', { code });
+    /** Resolves once the typings are registered. */
+    async load(code: string): Promise<void> {
+        const result = await postJson<CodeModuleTypeFiles>('typescript-node/module-types', { code });
         for (const name of result.builtinModules) this.builtinModules.add(name);
         const tsDefaults = monacoTypeScriptApi().typescriptDefaults;
         const current = tsDefaults.getExtraLibs();
@@ -38,7 +48,6 @@ export class EditorModuleTypeLoader {
             if (this.builtinModules.has(builtin)) this.loadBuiltin(builtin);
         }
         for (const specifier of result.untyped) this.declareUntyped(specifier);
-        return result.imports;
     }
 
     /** Modules may have been installed by a deploy; the next load declares the ones still without typings again. */

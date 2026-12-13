@@ -1,5 +1,4 @@
 import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
-import type { NodeCodeImports } from '../module-types';
 import { inferContextSetsWithQuickInfo, EditorContextTypeStore } from './context-types';
 import { EditorModuleTypeLoader } from './module-types';
 import { monacoTypeScriptApi } from './monaco';
@@ -153,42 +152,3 @@ export function scheduleContextInference(node: any) {
 }
 
 export function cancelContextInference() { inferenceGeneration++; clearTimeout(contextInferenceTimer); }
-
-const MODULE_IMPORTS_DELAY_MS = 1500;
-
-/** The imports of the code a dialog last asked the runtime about; a newer request replaces `pending`. */
-export interface NodeCodeImportsState {
-    code?: string;
-    imports?: NodeCodeImports;
-    pending?: Promise<NodeCodeImports | undefined>;
-    timer?: any;
-    supersede?: () => void;
-}
-
-/** Loads the typings of what `code` imports and remembers its imports for the node's `libs`. */
-export function requestModuleImports(state: NodeCodeImportsState, code: string, delayMs = 0): Promise<NodeCodeImports | undefined> {
-    clearTimeout(state.timer);
-    state.supersede?.();
-    const pending = new Promise<NodeCodeImports | undefined>(resolve => {
-        state.supersede = () => resolve(undefined);
-        state.timer = setTimeout(() => {
-            state.supersede = undefined;
-            moduleTypeLoader.load(code).then(imports => {
-                if (state.pending === pending) {
-                    state.code = code;
-                    state.imports = imports;
-                }
-                resolve(imports);
-            }, error => {
-                console.warn("[TS] Loading the typings of the node's imports failed:", error);
-                resolve(undefined);
-            });
-        }, delayMs);
-    });
-    state.pending = pending;
-    return pending;
-}
-
-export function scheduleModuleImports(state: NodeCodeImportsState, code: string) {
-    requestModuleImports(state, code, MODULE_IMPORTS_DELAY_MS);
-}

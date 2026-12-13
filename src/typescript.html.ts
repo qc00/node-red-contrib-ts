@@ -1,10 +1,9 @@
-import { requestLegacyConversion } from './editor/module-types';
+import { requestCodeImports, requestFailureReason, requestLegacyConversion } from './editor/module-types';
 import { NODE_RED_HANDLER_SIGNATURES } from './declarations';
 import { applyNodeCompilerOptions, registerCompilerConfigNode } from './editor/compiler-options';
-import {
-    contextTypeStore, moduleTypeLoader, configMonaco, scheduleContextInference, cancelContextInference,
-    NodeCodeImportsState, requestModuleImports, scheduleModuleImports,
-} from './editor/setup';
+import { contextTypeStore, moduleTypeLoader, configMonaco, scheduleContextInference, cancelContextInference } from './editor/setup';
+import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './editor/import-analysis';
+import { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './editor/edit-dialog';
 
 
 declare const RED: any;
@@ -18,6 +17,7 @@ RED.events.on("flows:loaded", () => contextTypeStore.refresh());
 RED.events.on("deploy", () => {
     contextTypeStore.refresh();
     moduleTypeLoader.forgetUntyped();
+    window.currentNodeInstance?.importsTracker?.forgetImportSet();
 });
 if (RED.nodes.version && RED.nodes.version()) contextTypeStore.refresh();
 
@@ -163,6 +163,35 @@ function libsOf(imports: { runtime: string[] }) {
     return imports.runtime.map(module => ({ var: "", module }));
 }
 
+const TYPINGS_FOOTER_STATUS = "typings" as EditDialogFooterStatusSource;
+
+function prepareImportsOfDialog(node: any) {
+    const tray = $("#node-input-code-editor").closest(".red-ui-tray");
+    const footerStatus = new EditDialogFooterStatusView(tray);
+    const tracker = new CodeImportAnalysisTracker(requestCodeImports, (_imports, code) => {
+        moduleTypeLoader.load(code).then(() => footerStatus.clear(TYPINGS_FOOTER_STATUS), error => {
+            console.warn("[TS] Loading the typings of the node's imports failed:", error);
+            footerStatus.show(TYPINGS_FOOTER_STATUS, `Could not load the typings of the imports (${requestFailureReason(error)}).`);
+        });
+    });
+    const importAnalysis = new ImportAnalysisPreSaveAction(tracker, () => node.codeReady && node.editor ? node.editor.getValue() : undefined, footerStatus);
+    node.importsTracker = tracker;
+    node.importAnalysisPreSaveAction = importAnalysis;
+    node.preSaveActionRunner = new EditDialogPreSaveActionRunner(tray, [importAnalysis]);
+}
+
+function disposeImportsOfDialog(node: any) {
+    node.importsTracker?.dispose();
+    node.preSaveActionRunner?.dispose();
+    delete node.importsTracker;
+    delete node.importAnalysisPreSaveAction;
+    delete node.preSaveActionRunner;
+}
+
+function analyseInBackground(node: any, code: string) {
+    node.importsTracker?.analyse(code).catch((error: any) => console.warn("[TS] Reading the node's imports failed:", error));
+}
+
 const CONVERTING_TEXT = "// Converting this node's code to a module...\n";
 const LEGACY_FUNC_DEFAULT = "\nreturn msg;";
 const NEW_NODE_CODE = `// Type onStart, onMessage or onStop and pick the suggestion to add a handler with its signature.
@@ -222,8 +251,6 @@ RED.nodes.registerType("typescript", {
     oneditprepare: function (this: any) {
         var that = this;
         window.currentNodeInstance = this;
-        const importsState: NodeCodeImportsState = {};
-        this.importsState = importsState;
 
         var tabs = RED.tabs.create({
             id: "func-tabs",
@@ -322,20 +349,21 @@ RED.nodes.registerType("typescript", {
 
         // A node saved before its code became one module keeps its old fields until the converted code is saved.
         this.codeReady = !!existingCode;
+        prepareImportsOfDialog(this);
         if (!existingCode) {
             requestLegacyConversion(legacy).then(code => {
                 if (that.editor !== editor) return;
                 editor.setValue(code, -1);
                 that.codeReady = true;
-                requestModuleImports(importsState, code);
+                analyseInBackground(that, code);
             }, error => {
                 if (that.editor !== editor) return;
-                const reason = error?.responseJSON?.error || error?.statusText || String(error);
+                const reason = requestFailureReason(error);
                 editor.setValue(`// Could not convert this node's code to a module: ${reason}\n// Saving keeps the old code.\n`, -1);
                 RED.notify(`typescript: could not convert the node's code to a module: ${reason}`, "error");
             });
         } else {
-            requestModuleImports(importsState, existingCode);
+            analyseInBackground(this, existingCode);
         }
 
         RED.library.create({
@@ -381,7 +409,9 @@ RED.nodes.registerType("typescript", {
 
         editor.getSession().on("change", () => {
             scheduleContextInference(that);
-            if (that.codeReady) scheduleModuleImports(importsState, editor.getValue());
+            if (!that.codeReady) return;
+            that.importAnalysisPreSaveAction?.codeChanged();
+            that.importsTracker?.schedule(editor.getValue());
         });
         scheduleContextInference(that);
     },
@@ -405,29 +435,22 @@ RED.nodes.registerType("typescript", {
             const code = editor.getValue();
             $("#node-input-code").val(code);
             for (const legacyField of ["func", "initialize", "finalize", "declare"]) $("#node-input-" + legacyField).val("");
-            const state: NodeCodeImportsState = node.importsState;
-            if (state.imports && state.code === code) {
-                node.libs = libsOf(state.imports);
-            } else {
-                // The imports of the saved code arrive after the dialog has closed.
-                requestModuleImports(state, code).then(imports => {
-                    if (!imports) return;
-                    node.libs = libsOf(imports);
-                    RED.nodes.dirty(true);
-                });
+            const imports = node.importsTracker?.importsOf(code);
+            if (imports) {
+                node.libs = libsOf(imports);
+            } else if (!node.importAnalysisPreSaveAction?.savesWithoutImports(code)) {
+                RED.notify("typescript: the node was saved before its imports were read, so its modules list was not updated.", "warning");
             }
         }
 
+        disposeImportsOfDialog(node);
         editor.destroy();
         delete node.editor;
-        delete node.importsState;
     },
     oneditcancel: function (this: any) {
         cancelContextInference();
         contextTypeStore.rollback();
-        this.importsState?.supersede?.();
-        clearTimeout(this.importsState?.timer);
-        delete this.importsState;
+        disposeImportsOfDialog(this);
         this.editor.destroy();
         delete this.editor;
     },
