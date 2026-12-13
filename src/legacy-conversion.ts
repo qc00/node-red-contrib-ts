@@ -107,14 +107,16 @@ export async function convertLegacyNode(compiler: TypeScriptCompiler, legacy: Le
     const parts: string[] = [];
     if (imports.length) parts.push(imports.join('\n'));
     if (legacy.declare?.trim()) parts.push(legacy.declare);
-    const sections: [keyof typeof NODE_RED_HANDLER_SIGNATURES, string | undefined][] = [
-        ['onStart', legacy.initialize], ['onMessage', legacy.func], ['onStop', legacy.finalize],
+    const sections = [
+        [NODE_RED_HANDLER_SIGNATURES.onStart, legacy.initialize],
+        [NODE_RED_HANDLER_SIGNATURES.onMessage, legacy.func],
+        [NODE_RED_HANDLER_SIGNATURES.onStop, legacy.finalize],
     ];
     const bodies: TextSpan[] = [];
     let length = parts.reduce((total, part) => total + part.length + 2, 0);
-    for (const [handler, section] of sections) {
+    for (const [signature, section] of sections) {
         if (!section?.trim()) continue;
-        const header = `${NODE_RED_HANDLER_SIGNATURES[handler]} {\n`;
+        const header = `${signature} {\n`;
         const body = section.replace(/^(?:[ \t]*\r?\n)+/, '').replace(/(?:\r?\n[ \t]*)+$/, '');
         bodies.push({ start: length + header.length, end: length + header.length + body.length });
         parts.push(`${header}${body}\n}`);

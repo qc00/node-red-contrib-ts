@@ -37,17 +37,11 @@ function followNodeRedTypeLibs(mts: any) {
     mts.javascriptDefaults.onDidExtraLibsChange(() => copyNodeRedTypeLibs(mts));
 }
 
-type HandlerName = keyof typeof NODE_RED_HANDLER_SIGNATURES;
-
-const HANDLER_DESCRIPTIONS: Record<HandlerName, string> = {
-    onStart: 'Runs once when the node starts',
-    onMessage: 'Runs for each message; the returned message(s) are sent',
-    onStop: 'Runs when the node stops or is redeployed',
-};
-
-function handlerSnippet(name: HandlerName): string {
-    return `${NODE_RED_HANDLER_SIGNATURES[name]} {\n\t$0\n}\n`;
-}
+const HANDLER_SNIPPETS = [
+    { name: 'onStart', signature: NODE_RED_HANDLER_SIGNATURES.onStart, description: 'Runs once when the node starts' },
+    { name: 'onMessage', signature: NODE_RED_HANDLER_SIGNATURES.onMessage, description: 'Runs for each message; the returned message(s) are sent' },
+    { name: 'onStop', signature: NODE_RED_HANDLER_SIGNATURES.onStop, description: 'Runs when the node stops or is redeployed' },
+];
 
 let handlerSnippetsRegistered = false;
 
@@ -62,12 +56,12 @@ function registerHandlerSnippets(isNodeCodeModel: (model: any) => boolean) {
             const word = model.getWordUntilPosition(position);
             const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
             return {
-                suggestions: (Object.keys(NODE_RED_HANDLER_SIGNATURES) as HandlerName[]).map(name => ({
+                suggestions: HANDLER_SNIPPETS.map(({ name, signature, description }) => ({
                     label: name,
                     kind: monaco.languages.CompletionItemKind.Snippet,
-                    detail: NODE_RED_HANDLER_SIGNATURES[name],
-                    documentation: HANDLER_DESCRIPTIONS[name],
-                    insertText: handlerSnippet(name),
+                    detail: signature,
+                    documentation: description,
+                    insertText: `${signature} {\n\t$0\n}\n`,
                     insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
                     range,
                 })),
