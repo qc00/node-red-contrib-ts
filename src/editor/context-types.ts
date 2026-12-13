@@ -10,55 +10,57 @@ type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[
 /** The as-deployed context key types, overlaid with what the user has edited since. */
 export class EditorContextTypeStore {
     private registry = new ContextTypeRegistry();
-    /** What the user has edited since the latest refresh was requested, laid over the server's answer. */
-    private edits: EditedContextSets = new Map();
+    private contextSetsEditedSinceRefresh: EditedContextSets = new Map();
     private latestRequest = 0;
-    private checkpointed: { registry: ContextTypeRegistrySnapshot; edits: EditedContextSets; request: number } | undefined;
-    /** A server answer that arrived while an edit dialog was open. */
-    private deferred: ContextTypeRegistrySnapshot | undefined;
+    private checkpointed: { registry: ContextTypeRegistrySnapshot; contextSetsEditedSinceRefresh: EditedContextSets; request: number } | undefined;
+    private snapshotReceivedDuringEdit: ContextTypeRegistrySnapshot | undefined;
 
     /** Replaces the registry with the server's, unless the server has since deployed other flows than the editor holds. */
     refresh() {
         const request = ++this.latestRequest;
-        this.edits.clear();
-        this.deferred = undefined;
+        this.contextSetsEditedSinceRefresh.clear();
+        this.snapshotReceivedDuringEdit = undefined;
         $.getJSON('typescript-node/context-types').done((snapshot: ContextTypeRegistrySnapshot) => {
             if (request !== this.latestRequest) return;
             const editorRev = RED.nodes.version();
             if (snapshot.rev && editorRev && snapshot.rev !== editorRev) return;
-            if (this.checkpointed) this.deferred = snapshot;
+            if (this.checkpointed) this.snapshotReceivedDuringEdit = snapshot;
             else this.apply(snapshot);
         });
     }
 
     /** Remembers the types as they are when an edit dialog opens. */
     checkpoint() {
-        this.checkpointed = { registry: JSON.parse(JSON.stringify(this.registry)), edits: new Map(this.edits), request: this.latestRequest };
+        this.checkpointed = {
+            registry: JSON.parse(JSON.stringify(this.registry)),
+            contextSetsEditedSinceRefresh: new Map(this.contextSetsEditedSinceRefresh),
+            request: this.latestRequest,
+        };
     }
 
     /** Discards what was inferred from an edit that was cancelled. */
     rollback() {
         if (this.checkpointed) {
             this.registry = new ContextTypeRegistry(this.checkpointed.registry);
-            this.edits = this.checkpointed.request === this.latestRequest ? this.checkpointed.edits : new Map();
+            this.contextSetsEditedSinceRefresh = this.checkpointed.request === this.latestRequest ? this.checkpointed.contextSetsEditedSinceRefresh : new Map();
         }
         this.commit();
     }
 
     commit() {
         this.checkpointed = undefined;
-        if (this.deferred) this.apply(this.deferred);
-        this.deferred = undefined;
+        if (this.snapshotReceivedDuringEdit) this.apply(this.snapshotReceivedDuringEdit);
+        this.snapshotReceivedDuringEdit = undefined;
     }
 
     replaceContributor(nodeId: string, flowId: string, sets: InferredContextSet[]) {
-        this.edits.set(nodeId, { flowId, sets });
+        this.contextSetsEditedSinceRefresh.set(nodeId, { flowId, sets });
         this.registry.replaceContributor(nodeId, flowId, sets);
     }
 
     private apply(snapshot: ContextTypeRegistrySnapshot) {
         this.registry = new ContextTypeRegistry(snapshot);
-        for (const [nodeId, { flowId, sets }] of this.edits) this.registry.replaceContributor(nodeId, flowId, sets);
+        for (const [nodeId, { flowId, sets }] of this.contextSetsEditedSinceRefresh) this.registry.replaceContributor(nodeId, flowId, sets);
     }
 
     declarationsFor(nodeId: string, flowId: string): string {

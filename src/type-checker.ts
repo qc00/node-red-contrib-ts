@@ -137,11 +137,11 @@ export class DeployTypeChecker {
         compiler: TypeScriptCompiler,
         rev: string | undefined,
         targets: TypeCheckTarget[],
-        sink: TypeCheckProgressSink,
+        progress: TypeCheckProgressSink,
     ): Promise<ContextTypeRegistrySnapshot> {
         const startedAt = Date.now();
         const groups = this.groupTargets(targets);
-        sink.info(`TypeScript type check: starting for ${targets.length} node(s) in ${groups.length} program(s)`);
+        progress.info(`TypeScript type check: starting for ${targets.length} node(s) in ${groups.length} program(s)`);
 
         const registry = new ContextTypeRegistry();
         registry.rev = rev;
@@ -160,12 +160,12 @@ export class DeployTypeChecker {
             snapshots.push(inferenceSnapshot);
             const programs: Program[] = [...(inferenceSnapshot.operation.createdPrograms || [])];
             const fileNames = await Promise.all(programs.map(program => program.getSourceFileNames()));
-            sink.info(`TypeScript type check: loaded ${fileNames.map(names => names.length).join(' + ')} source file(s) in ${Date.now() - loadStartedAt}ms`);
+            progress.info(`TypeScript type check: loaded ${fileNames.map(names => names.length).join(' + ')} source file(s) in ${Date.now() - loadStartedAt}ms`);
 
             for (const [index, group] of groups.entries()) {
                 const program = programs[index];
                 const checker = program.getProject().checker;
-                const specifiers = new ModuleSpecifierExtensionRestorer(fileNames[index]);
+                const specifierExtensionRestorer = new ModuleSpecifierExtensionRestorer(fileNames[index]);
                 for (const { target, path: filePath, source } of inferenceSources.nodesOf.get(group)!) {
                     const inferenceStartedAt = Date.now();
                     const sourceFile = await program.getSourceFile(filePath);
@@ -173,9 +173,9 @@ export class DeployTypeChecker {
                     registry.replaceContributor(
                         target.definition.id,
                         target.definition.flowId,
-                        await inferContextSets(compiler, checker, sourceFile, source, specifiers),
+                        await inferContextSets(compiler, checker, sourceFile, source, specifierExtensionRestorer),
                     );
-                    sink.nodeLog(target.instanceId, `Inferred context types in ${Date.now() - inferenceStartedAt}ms`);
+                    progress.nodeLog(target.instanceId, `Inferred context types in ${Date.now() - inferenceStartedAt}ms`);
                 }
             }
 
@@ -197,7 +197,7 @@ export class DeployTypeChecker {
                 })),
             });
             snapshots.push(checkSnapshot);
-            sink.info(`TypeScript type check: applied the inferred context types in ${Date.now() - applyStartedAt}ms`);
+            progress.info(`TypeScript type check: applied the inferred context types in ${Date.now() - applyStartedAt}ms`);
 
             let nodeCount = 0;
             for (const [index, group] of groups.entries()) {
@@ -229,11 +229,11 @@ export class DeployTypeChecker {
                     for (const diagnostic of await program.getSemanticDiagnostics(handlersPath)) {
                         problems.push(formatHandlersDiagnostic(diagnostic));
                     }
-                    sink.nodeReport(
+                    progress.nodeReport(
                         target.instanceId,
                         problems.length ? `TypeScript type check found ${problems.length} problem(s):\n${problems.join('\n')}` : '',
                     );
-                    sink.nodeLog(target.instanceId, `Type-checked in ${Date.now() - checkStartedAt}ms, ${problems.length} problem(s)`);
+                    progress.nodeLog(target.instanceId, `Type-checked in ${Date.now() - checkStartedAt}ms, ${problems.length} problem(s)`);
                     nodeCount++;
                 }
             }
@@ -244,12 +244,12 @@ export class DeployTypeChecker {
                 const message = `The type stored under ${scopeLabel} key "${entry.key}" cannot be named outside this node, `
                     + `so other nodes read it as any (${reason})`;
                 for (const target of targets) {
-                    if (target.definition.id === entry.contributorId) sink.nodeWarn(target.instanceId, message);
+                    if (target.definition.id === entry.contributorId) progress.nodeWarn(target.instanceId, message);
                 }
             }
 
             const memory = await compiler.residentMemory();
-            sink.info(
+            progress.info(
                 `TypeScript type check: finished ${nodeCount} node(s), ${groups.length} program(s), ${Date.now() - startedAt}ms`
                 + (memory === undefined ? '' : `, compiler process peak memory ${megabytes(memory)}MB`),
             );
@@ -315,10 +315,10 @@ export async function inferContextSets(
     checker: Checker,
     sourceFile: SourceFile,
     source: NodeVirtualSource,
-    specifiers: ModuleSpecifierExtensionRestorer,
+    specifierExtensionRestorer: ModuleSpecifierExtensionRestorer,
 ): Promise<InferredContextSet[]> {
-    const { ast, flags } = compiler;
-    const typeFormat = flags.TypeFormatFlags.NoTruncation | flags.TypeFormatFlags.UseFullyQualifiedType;
+    const { ast, typeFormatFlags } = compiler;
+    const typeFormat = typeFormatFlags.TypeFormatFlags.NoTruncation | typeFormatFlags.TypeFormatFlags.UseFullyQualifiedType;
 
     const scopeOfReceiver = (receiver: Expression): { scope: ContextScope; root: Identifier } | undefined => {
         if (ast.isIdentifier(receiver)) {
@@ -376,7 +376,7 @@ export async function inferContextSets(
     for (const call of calls) {
         if (!await isGeneratedContextValue(call.root)) continue;
         const valueType = await checker.getBaseTypeOfLiteralType(await checker.getTypeAtLocation(call.value));
-        const type = specifiers.restore(await checker.typeToString(valueType, undefined, typeFormat));
+        const type = specifierExtensionRestorer.restore(await checker.typeToString(valueType, undefined, typeFormat));
         result.push({ scope: call.scope, key: call.key, type });
     }
     return result;

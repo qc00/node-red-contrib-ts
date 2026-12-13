@@ -10,7 +10,7 @@ import { CompilerOptionValues, ResolvedCompilerOptions, resolveCompilerOptions }
 /** A running native TypeScript compiler process and the modules of the `typescript` package that talk to it. */
 export interface TypeScriptCompiler {
     readonly api: API;
-    readonly flags: Pick<typeof import('typescript/async'), 'TypeFormatFlags'>;
+    readonly typeFormatFlags: Pick<typeof import('typescript/async'), 'TypeFormatFlags'>;
     readonly fs: typeof import('typescript/fs');
     readonly ast: typeof import('typescript/ast');
     /** Settles when the compiler process has ended, for whatever reason. */
@@ -52,7 +52,7 @@ export async function startTypeScriptCompiler(currentDirectory: string): Promise
 
     return {
         api,
-        flags: apiModule,
+        typeFormatFlags: apiModule,
         fs,
         ast,
         exited,

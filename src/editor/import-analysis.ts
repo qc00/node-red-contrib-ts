@@ -9,11 +9,11 @@ export const IMPORT_ANALYSIS_DELAY_MS = 1500;
  * Only the answer to the latest request is kept, so a slow earlier answer never replaces a later one.
  */
 export class CodeImportAnalysisTracker {
-    private known: { code: string; imports: NodeCodeImports } | undefined;
+    private latestAnswer: { code: string; imports: NodeCodeImports } | undefined;
     private pending: { code: string; answer: Promise<NodeCodeImports> } | undefined;
     private generation = 0;
     private timer: ReturnType<typeof setTimeout> | undefined;
-    private importSet: string | undefined;
+    private previousImportSetKey: string | undefined;
     private disposed = false;
 
     constructor(
@@ -48,12 +48,12 @@ export class CodeImportAnalysisTracker {
     }
 
     importsOf(code: string): NodeCodeImports | undefined {
-        return this.known?.code === code ? this.known.imports : undefined;
+        return this.latestAnswer?.code === code ? this.latestAnswer.imports : undefined;
     }
 
     /** The next answer reports its imports as changed, e.g. after a deploy may have installed packages. */
     forgetImportSet() {
-        this.importSet = undefined;
+        this.previousImportSetKey = undefined;
     }
 
     dispose() {
@@ -63,10 +63,10 @@ export class CodeImportAnalysisTracker {
     }
 
     private accept(code: string, imports: NodeCodeImports) {
-        this.known = { code, imports };
-        const importSet = JSON.stringify([...imports.all].sort());
-        if (importSet === this.importSet) return;
-        this.importSet = importSet;
+        this.latestAnswer = { code, imports };
+        const importSetKey = JSON.stringify([...imports.all].sort());
+        if (importSetKey === this.previousImportSetKey) return;
+        this.previousImportSetKey = importSetKey;
         this.onImportsChanged(imports, code);
     }
 }
@@ -80,13 +80,13 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
 
     constructor(
         private readonly tracker: CodeImportAnalysisTracker,
-        /** The code to save, or `undefined` while the dialog saves without reading imports. */
-        private readonly currentCode: () => string | undefined,
+        /** `undefined` while the dialog saves without reading imports. */
+        private readonly codeToSave: () => string | undefined,
         private readonly footerStatus: EditDialogFooterStatusView,
     ) {}
 
     startWorkBeforeSave(): Promise<void> | undefined {
-        const code = this.currentCode();
+        const code = this.codeToSave();
         if (code === undefined || code === this.codeSavedWithoutImports || this.tracker.importsOf(code)) return undefined;
         return this.tracker.analyse(code).then(() => this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS), error => {
             this.codeSavedWithoutImports = code;
