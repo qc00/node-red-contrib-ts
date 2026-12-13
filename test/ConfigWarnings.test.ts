@@ -9,12 +9,19 @@ it('ignores obsolete config warnings and cancels work when the dialog closes', a
     let change!: () => void;
     let renders = 0;
     const list = { empty() { renders++; return this; }, toggle() {} };
+    const aborted = new Set<number>();
+    /** Like a jqXHR: awaitable, and aborting rejects it with the abort's status text. */
     const $ = Object.assign(() => list, {
         ajax: () => {
-            const request = { done(callback: any) { responses.push(callback); return request; }, fail() { return request; } };
+            let reject!: (error: unknown) => void;
+            const index = responses.length;
+            const request = Object.assign(new Promise((resolve, rejectRequest) => { responses.push(resolve); reject = rejectRequest; }), {
+                abort: (statusText?: string) => { aborted.add(index); reject({ statusText }); },
+            });
             return request;
         },
     });
+    const settle = () => new Promise(resolve => setImmediate(resolve));
     const editor = { getValue: () => '{}', getSession: () => ({ on: (_: string, callback: any) => { change = callback; } }), destroy() {} };
     (globalThis as any).$ = $;
     (globalThis as any).window = {};
@@ -29,17 +36,19 @@ it('ignores obsolete config warnings and cancels work when the dialog closes', a
         change();
         t.mock.timers.tick(500);
         assert.equal(responses.length, 2);
+        assert.ok(aborted.has(0), 'the first request is aborted when the second starts');
         responses[1]({ warnings: [] });
-        await Promise.resolve();
+        await settle();
         responses[0]({ warnings: [] });
-        await Promise.resolve();
+        await settle();
         assert.equal(renders, 1);
         change();
         t.mock.timers.tick(500);
         change(); // This pending timer must be cancelled on close.
         definition.oneditcancel.call(node);
+        assert.ok(aborted.has(2), 'closing aborts the request in flight');
         responses[2]({ warnings: [] });
-        await Promise.resolve();
+        await settle();
         t.mock.timers.tick(500);
         assert.equal(renders, 1);
         assert.equal(responses.length, 3);

@@ -2,10 +2,20 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import { EditorContextTypeStore } from '../src/editor/context-types';
 
+/** Answers of the faked `$.getJSON`; like jQuery, an aborted request never calls its `done` callback. */
 let pending: ((snapshot: any) => void)[] = [];
 beforeEach(() => {
     pending = [];
-    (globalThis as any).$ = { getJSON: () => ({ done: (callback: any) => pending.push(callback) }) };
+    (globalThis as any).$ = {
+        getJSON: () => {
+            let aborted = false;
+            const request = {
+                done: (callback: any) => { pending.push(snapshot => { if (!aborted) callback(snapshot); }); return request; },
+                abort: () => { aborted = true; },
+            };
+            return request;
+        },
+    };
     (globalThis as any).RED = { nodes: { version: () => 'rev' } };
 });
 afterEach(() => { delete (globalThis as any).$; delete (globalThis as any).RED; });

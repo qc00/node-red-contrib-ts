@@ -2,7 +2,6 @@ import type { CodeModuleTypeFiles, NodeCodeImports } from '../module-types';
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, removeExtraLibsWhere } from './monaco';
 import { postJson } from './admin-requests';
 
-declare const $: any;
 
 const UNTYPED_MODULE_LIB_PREFIX = 'file:///node-red-ts-libs/untyped/';
 const BUILTIN_REFERENCE_PATTERN = /(?:from\s+|import\(\s*)["'](?:node:)?([a-z_/]+)["']/g;
@@ -14,8 +13,8 @@ export async function requestLegacyConversion(legacy: Record<string, unknown>): 
 }
 
 /** The module specifiers a node's code imports, read by the runtime's compiler. */
-export function requestCodeImports(code: string): Promise<NodeCodeImports> {
-    return postJson<NodeCodeImports>('typescript-node/module-imports', { code });
+export function requestCodeImports(code: string, supersededRequest?: JQuery.jqXHR): JQuery.jqXHR<NodeCodeImports> {
+    return postJson<NodeCodeImports>('typescript-node/module-imports', { code }, supersededRequest);
 }
 
 /** Registers the typings of what a node's code imports with Monaco: Node built-ins from Node-RED, packages from the runtime. */

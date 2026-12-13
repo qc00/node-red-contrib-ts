@@ -1,8 +1,8 @@
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot, InferredContextSet, generateContextDeclarations, ContextScope } from '../context-types';
+import { NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS } from './admin-requests';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 declare const RED: any;
-declare const $: any;
 declare const window: any;
 
 type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[] }>;
@@ -11,17 +11,16 @@ type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[
 export class EditorContextTypeStore {
     private registry = new ContextTypeRegistry();
     private contextSetsEditedSinceRefresh: EditedContextSets = new Map();
-    private latestRequest = 0;
-    private checkpointed: { registry: ContextTypeRegistrySnapshot; contextSetsEditedSinceRefresh: EditedContextSets; request: number } | undefined;
+    private latestRefreshRequest: JQuery.jqXHR = NOTHING_TO_ABORT;
+    private checkpointed: { registry: ContextTypeRegistrySnapshot; contextSetsEditedSinceRefresh: EditedContextSets; refreshRequest: JQuery.jqXHR } | undefined;
     private snapshotReceivedDuringEdit: ContextTypeRegistrySnapshot | undefined;
 
     /** Replaces the registry with the server's, unless the server has since deployed other flows than the editor holds. */
     refresh() {
-        const request = ++this.latestRequest;
+        this.latestRefreshRequest.abort(SUPERSEDED_ABORT_STATUS);
         this.contextSetsEditedSinceRefresh.clear();
         this.snapshotReceivedDuringEdit = undefined;
-        $.getJSON('typescript-node/context-types').done((snapshot: ContextTypeRegistrySnapshot) => {
-            if (request !== this.latestRequest) return;
+        this.latestRefreshRequest = $.getJSON('typescript-node/context-types').done((snapshot: ContextTypeRegistrySnapshot) => {
             const editorRev = RED.nodes.version();
             if (snapshot.rev && editorRev && snapshot.rev !== editorRev) return;
             if (this.checkpointed) this.snapshotReceivedDuringEdit = snapshot;
@@ -34,7 +33,7 @@ export class EditorContextTypeStore {
         this.checkpointed = {
             registry: JSON.parse(JSON.stringify(this.registry)),
             contextSetsEditedSinceRefresh: new Map(this.contextSetsEditedSinceRefresh),
-            request: this.latestRequest,
+            refreshRequest: this.latestRefreshRequest,
         };
     }
 
@@ -42,7 +41,7 @@ export class EditorContextTypeStore {
     rollback() {
         if (this.checkpointed) {
             this.registry = new ContextTypeRegistry(this.checkpointed.registry);
-            this.contextSetsEditedSinceRefresh = this.checkpointed.request === this.latestRequest ? this.checkpointed.contextSetsEditedSinceRefresh : new Map();
+            this.contextSetsEditedSinceRefresh = this.checkpointed.refreshRequest === this.latestRefreshRequest ? this.checkpointed.contextSetsEditedSinceRefresh : new Map();
         }
         this.commit();
     }
@@ -189,9 +188,11 @@ export function extractSetValueType(quickInfo: string): string | undefined {
 export async function inferContextSetsWithQuickInfo(
     code: string,
     quickInfoAt: (offset: number) => Promise<string | undefined>,
+    signal?: AbortSignal,
 ): Promise<InferredContextSet[]> {
     const sets: InferredContextSet[] = [];
     for (const site of findContextSetCallSites(code)) {
+        if (signal?.aborted) break;
         const quickInfo = await quickInfoAt(site.setOffset);
         const type = quickInfo && extractSetValueType(quickInfo);
         if (type) sets.push({ scope: site.scope, key: site.key, type });
@@ -200,9 +201,7 @@ export async function inferContextSetsWithQuickInfo(
 }
 
 const CONTEXT_INFERENCE_DELAY_MS = 800;
-let contextInferenceTimer: any;
-/** Invalidates worker results when inference is rescheduled or the dialog closes. */
-let inferenceGeneration = 0;
+let latestContextInference = new AbortController();
 
 async function quickInfoTextAt(editor: any, offset: number): Promise<string | undefined> {
     const model = editor.getModel();
@@ -214,12 +213,12 @@ async function quickInfoTextAt(editor: any, offset: number): Promise<string | un
 }
 
 /** Re-derives what the open node stores in context from its code and refreshes the `get` types. */
-async function inferOpenNodeContextSets(node: any, generation: number) {
+async function inferOpenNodeContextSets(node: any, signal: AbortSignal) {
     const editor = node.editor;
     if (!editor || editor.type !== "monaco") return;
     const text = editor.getValue();
-    const sets = await inferContextSetsWithQuickInfo(text, offset => quickInfoTextAt(editor, offset));
-    if (generation !== inferenceGeneration || window.currentNodeInstance !== node || node.editor !== editor
+    const sets = await inferContextSetsWithQuickInfo(text, offset => quickInfoTextAt(editor, offset), signal);
+    if (signal.aborted || window.currentNodeInstance !== node || node.editor !== editor
         || editor.getValue() !== text) return;
     contextTypeStore.replaceContributor(node.id, node.z || "", sets);
     applyContextDeclarations();
@@ -228,11 +227,13 @@ async function inferOpenNodeContextSets(node: any, generation: number) {
 // Each call site costs a round trip to the TypeScript worker and a changed declaration
 // re-validates every open model, so inference waits for a pause in typing.
 export function scheduleContextInference(node: any) {
-    clearTimeout(contextInferenceTimer);
-    const generation = ++inferenceGeneration;
-    contextInferenceTimer = setTimeout(() => {
-        inferOpenNodeContextSets(node, generation).catch(error => console.warn("[TS] Context type inference failed:", error));
+    latestContextInference.abort();
+    latestContextInference = new AbortController();
+    const { signal } = latestContextInference;
+    const timer = setTimeout(() => {
+        inferOpenNodeContextSets(node, signal).catch(error => console.warn("[TS] Context type inference failed:", error));
     }, CONTEXT_INFERENCE_DELAY_MS);
+    signal.addEventListener('abort', () => clearTimeout(timer));
 }
 
-export function cancelContextInference() { inferenceGeneration++; clearTimeout(contextInferenceTimer); }
+export function cancelContextInference() { latestContextInference.abort(); }

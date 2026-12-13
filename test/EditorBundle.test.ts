@@ -15,7 +15,7 @@ it('loads the editor bundle and registers both node types without Monaco being o
         settings: { get: () => undefined },
         utils: { parseModuleList: (list: string[]) => list },
     };
-    runInNewContext(script, { RED, window: {}, console, setTimeout, clearTimeout });
+    runInNewContext(script, { RED, window: {}, console, setTimeout, clearTimeout, AbortController });
     assert.deepEqual([...nodes.keys()], ['typescript-config', 'typescript']);
     assert.equal(nodes.get('typescript-config').defaults.idleTimeoutSeconds.value, 30);
     assert.ok(events.includes('deploy'));
@@ -32,7 +32,7 @@ it('closes the edit dialog state when the node is deleted from its dialog', () =
         settings: { get: () => undefined },
         utils: { parseModuleList: (list: string[]) => list },
     };
-    runInNewContext(script, { RED, window: {}, console, setTimeout, clearTimeout });
+    runInNewContext(script, { RED, window: {}, console, setTimeout, clearTimeout, AbortController });
     const definition = nodes.get('typescript');
     const destroyed: string[] = [];
     const editor = (name: string) => ({ destroy: () => destroyed.push(name) });

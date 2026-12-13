@@ -1,7 +1,6 @@
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, describeMissingMonacoTypeScriptApi } from './monaco';
-import { postJson } from './admin-requests';
+import { NOTHING_TO_ABORT as INITIALLY_NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS as SUPERSEDED_ABORT_STATUS, postJson } from './admin-requests';
 
-declare const $: any;
 
 export interface CompilerOptionsResponse {
     /** In the compiler's own form (enum numbers, lib file names). */
@@ -11,16 +10,15 @@ export interface CompilerOptionsResponse {
 }
 
 /** Asks the runtime to parse tsconfig text, so the editor and the deploy-time check interpret it identically. */
-export function requestCompilerOptions(tsconfigText: string | undefined): Promise<CompilerOptionsResponse> {
-    return postJson<CompilerOptionsResponse>('typescript-node/compiler-options', { tsconfig: tsconfigText || '' });
+export function requestCompilerOptions(tsconfigText: string | undefined, supersededRequest?: JQuery.jqXHR): JQuery.jqXHR<CompilerOptionsResponse> {
+    return postJson<CompilerOptionsResponse>('typescript-node/compiler-options', { tsconfig: tsconfigText || '' }, supersededRequest);
 }
 
-let latestRequest = 0;
+let latestMonacoCompilerOptionsRequest: JQuery.jqXHR<CompilerOptionsResponse> = INITIALLY_NOTHING_TO_ABORT;
 
 export async function applyCompilerOptionsToMonaco(tsconfigText: string | undefined) {
-    const request = ++latestRequest;
-    const response = await requestCompilerOptions(tsconfigText);
-    if (request !== latestRequest) return;
+    latestMonacoCompilerOptionsRequest = requestCompilerOptions(tsconfigText, latestMonacoCompilerOptionsRequest);
+    const response = await latestMonacoCompilerOptionsRequest;
     // Type roots are directories on the runtime's disk; the editor gets Node's types from Node-RED instead.
     const { types, typeRoots, ...options } = response.options;
     // `allowNonTsExtensions` is Monaco's own default; without it the worker rejects models whose URI has no .ts extension.
@@ -43,6 +41,7 @@ export function applyNodeCompilerOptions() {
         return;
     }
     applyCompilerOptionsToMonaco(selectedTsconfigText()).catch(error => {
+        if (error?.statusText === SUPERSEDED_ABORT_STATUS) return;
         console.warn("[TS] Failed to apply compiler options:", error);
     });
 }
@@ -85,20 +84,20 @@ RED.nodes.registerType("typescript-config", {
         });
 
         let warningsTimer: any;
-        let latestWarningRequest = 0;
-        let closed = false;
-        node.stopWarnings = () => { closed = true; latestWarningRequest++; clearTimeout(warningsTimer); };
+        let latestWarningsRequest: JQuery.jqXHR<CompilerOptionsResponse> = INITIALLY_NOTHING_TO_ABORT;
+        node.stopWarnings = () => { clearTimeout(warningsTimer); latestWarningsRequest.abort(SUPERSEDED_ABORT_STATUS); };
         const showWarnings = () => {
-            if (closed || !node.tsconfigEditor) return;
-            const request = ++latestWarningRequest;
-            requestCompilerOptions(node.tsconfigEditor.getValue()).then(response => {
-                if (closed || request !== latestWarningRequest) return;
+            if (!node.tsconfigEditor) return;
+            latestWarningsRequest = requestCompilerOptions(node.tsconfigEditor.getValue(), latestWarningsRequest);
+            latestWarningsRequest.then(response => {
                 const list = $("#node-config-tsconfig-warnings").empty();
                 for (const warning of response.warnings) {
                     $("<li/>").text(warning).appendTo(list);
                 }
                 list.toggle(response.warnings.length > 0);
-            }).catch(error => console.warn("[TS] Failed to validate tsconfig:", error));
+            }).catch((error: JQuery.jqXHR) => {
+                if (error.statusText !== SUPERSEDED_ABORT_STATUS) console.warn("[TS] Failed to validate tsconfig:", error);
+            });
         };
         node.tsconfigEditor.getSession().on("change", () => {
             clearTimeout(warningsTimer);

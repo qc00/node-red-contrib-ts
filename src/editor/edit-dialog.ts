@@ -1,4 +1,3 @@
-declare const $: any;
 declare const editDialogFooterStatusSourceBrand: unique symbol;
 
 /** Identifies who showed a footer status; each user of the view defines its own constant. */
