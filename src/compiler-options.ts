@@ -1,4 +1,23 @@
+import * as path from 'path';
 import type { TypeScriptCompiler } from './compiler';
+
+export const NODE_MODULE_KIND_NODE_NEXT = 199;
+export const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
+
+/** Where the in-memory files given to the compiler appear to live: inside the user directory, so their imports resolve against its node_modules. */
+export function virtualDirectory(userDir: string): string {
+    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-contrib-ts__`;
+}
+
+export function virtualPath(userDir: string, fileName: string): string {
+    return `${virtualDirectory(userDir)}/${fileName}`;
+}
+
+/** Offsets into a text, `end` exclusive. */
+export interface TextSpan {
+    start: number;
+    end: number;
+}
 
 /** Compiler options in the compiler's own form: enum numbers, lib file names. */
 export type CompilerOptionValues = Record<string, unknown>;

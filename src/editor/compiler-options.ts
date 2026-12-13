@@ -1,4 +1,5 @@
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, describeMissingMonacoTypeScriptApi } from './monaco';
+import { postJson } from './admin-requests';
 
 declare const $: any;
 
@@ -11,14 +12,7 @@ export interface CompilerOptionsResponse {
 
 /** Asks the runtime to parse tsconfig text, so the editor and the deploy-time check interpret it identically. */
 export function requestCompilerOptions(tsconfigText: string | undefined): Promise<CompilerOptionsResponse> {
-    return new Promise((resolve, reject) => {
-        $.ajax({
-            url: 'typescript-node/compiler-options',
-            type: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify({ tsconfig: tsconfigText || '' }),
-        }).done(resolve).fail(reject);
-    });
+    return postJson<CompilerOptionsResponse>('typescript-node/compiler-options', { tsconfig: tsconfigText || '' });
 }
 
 let latestRequest = 0;

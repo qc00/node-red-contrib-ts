@@ -1,7 +1,9 @@
-import { requestCodeImports, requestFailureReason, requestLegacyConversion } from './editor/module-types';
+import { moduleTypeLoader, requestCodeImports, requestLegacyConversion } from './editor/module-types';
+import { requestFailureReason } from './editor/admin-requests';
 import { NODE_RED_HANDLER_SIGNATURES } from './declarations';
 import { applyNodeCompilerOptions, registerCompilerConfigNode } from './editor/compiler-options';
-import { contextTypeStore, moduleTypeLoader, configMonaco, scheduleContextInference, cancelContextInference } from './editor/setup';
+import { configMonaco } from './editor/setup';
+import { contextTypeStore, scheduleContextInference, cancelContextInference } from './editor/context-types';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './editor/import-analysis';
 import { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './editor/edit-dialog';
 

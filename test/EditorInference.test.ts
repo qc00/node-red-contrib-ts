@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { contextTypeStore, scheduleContextInference, cancelContextInference } from '../src/editor/setup';
+import { contextTypeStore, scheduleContextInference, cancelContextInference } from '../src/editor/context-types';
 
 it('does not apply inference that finishes after cancellation', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });

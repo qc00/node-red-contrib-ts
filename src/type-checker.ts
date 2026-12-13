@@ -3,7 +3,7 @@ import type { Program, Snapshot, Checker } from 'typescript/async';
 import type { TypeScriptCompiler } from './compiler';
 import { EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations, ContextTypeRegistry, ContextTypeRegistryEntry, ContextTypeRegistrySnapshot, ContextScope, InferredContextSet } from './context-types';
 import { NODE_RED_ENV_DECLARATION_FILE_NAME, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from './declarations';
-import { CompilerOptionValues, ResolvedCompilerOptions } from './compiler-options';
+import { CompilerOptionValues, ResolvedCompilerOptions, TextSpan, virtualDirectory } from './compiler-options';
 import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript/ast';
 
 export interface NodeSourceDefinition {
@@ -49,7 +49,6 @@ interface WrittenSources {
     nodesOf: Map<TypeCheckGroup, WrittenNodeSource[]>;
 }
 
-const VIRTUAL_DIRECTORY_NAME = '__node-red-contrib-ts__';
 const CONTEXT_VALIDATION_FILE_NAME = '__context-types.mts';
 const UNUSED_DECLARATION_CODES = [6133, 6196];
 
@@ -59,11 +58,6 @@ function nodeFileStem(nodeId: string): string {
 
 function handlersCheckSource(nodeFileStem: string): string {
     return `import * as handlers from "./${nodeFileStem}.mjs";\nhandlers satisfies NodeRedFunctionModule;\n`;
-}
-
-interface TextSpan {
-    start: number;
-    end: number;
 }
 
 /** One node's code as a module the type checker can read, after the declarations generated for it. */
@@ -134,7 +128,7 @@ export class DeployTypeChecker {
 
     constructor(userDir: string) {
         const root = path.resolve(userDir).replace(/\\/g, '/');
-        this.directory = `${root}/${VIRTUAL_DIRECTORY_NAME}`;
+        this.directory = virtualDirectory(userDir);
         const bundled = bundledTypeRoot();
         this.typeRoots = [`${root}/node_modules/@types`, ...(bundled ? [bundled] : [])];
     }

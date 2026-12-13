@@ -1,18 +1,13 @@
-import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
-import { inferContextSetsWithQuickInfo, EditorContextTypeStore } from './context-types';
-import { EditorModuleTypeLoader } from './module-types';
-import { monacoTypeScriptApi } from './monaco';
-import { registerHandlerSnippets } from './handler-snippets';
+import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_HANDLER_SIGNATURES, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
+import { applyContextDeclarations } from './context-types';
+import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 declare const window: any;
-export const contextTypeStore = new EditorContextTypeStore();
-export const moduleTypeLoader = new EditorModuleTypeLoader();
 function throwRequired(name: string): never { throw new Error(name + ' is required'); }
 
 /** Node's ES module extension, so the editor resolves imports the way the deploy-time check does. */
 const NODE_CODE_MODEL_EXTENSION = '.mts';
 const envDeclarePath = 'file:///node-red-ts-env.d.ts';
-const contextDeclarePath = 'file:///node-red-ts-context.d.ts';
 
 // Node-RED's own sandbox declarations are looser than ours and would clash with them.
 const replacedNodeRedLibPattern = /types\/(node-red\/(func|util)|extraModuleLibs|other)\//;
@@ -42,15 +37,43 @@ function followNodeRedTypeLibs(mts: any) {
     mts.javascriptDefaults.onDidExtraLibsChange(() => copyNodeRedTypeLibs(mts));
 }
 
-function setExtraLib(mts: any, content: string, filePath: string) {
-    if (mts.typescriptDefaults.getExtraLibs()[filePath]?.content !== content) {
-        mts.typescriptDefaults.addExtraLib(content, filePath);
-    }
+type HandlerName = keyof typeof NODE_RED_HANDLER_SIGNATURES;
+
+const HANDLER_DESCRIPTIONS: Record<HandlerName, string> = {
+    onStart: 'Runs once when the node starts',
+    onMessage: 'Runs for each message; the returned message(s) are sent',
+    onStop: 'Runs when the node stops or is redeployed',
+};
+
+function handlerSnippet(name: HandlerName): string {
+    return `${NODE_RED_HANDLER_SIGNATURES[name]} {\n\t$0\n}\n`;
 }
 
-function applyContextDeclarations(mts: any) {
-    const node = window.currentNodeInstance;
-    if (node) setExtraLib(mts, contextTypeStore.declarationsFor(node.id, node.z || ''), contextDeclarePath);
+let handlerSnippetsRegistered = false;
+
+/** Offers each handler with its signature as a completion in the nodes' code models. */
+function registerHandlerSnippets(isNodeCodeModel: (model: any) => boolean) {
+    if (handlerSnippetsRegistered) return;
+    handlerSnippetsRegistered = true;
+    const monaco = window.monaco;
+    monaco.languages.registerCompletionItemProvider('typescript', {
+        provideCompletionItems(model: any, position: any) {
+            if (!isNodeCodeModel(model)) return { suggestions: [] };
+            const word = model.getWordUntilPosition(position);
+            const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
+            return {
+                suggestions: (Object.keys(NODE_RED_HANDLER_SIGNATURES) as HandlerName[]).map(name => ({
+                    label: name,
+                    kind: monaco.languages.CompletionItemKind.Snippet,
+                    detail: NODE_RED_HANDLER_SIGNATURES[name],
+                    documentation: HANDLER_DESCRIPTIONS[name],
+                    insertText: handlerSnippet(name),
+                    insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+                    range,
+                })),
+            };
+        },
+    });
 }
 
 export function configMonaco(editor: any) {
@@ -62,12 +85,8 @@ export function configMonaco(editor: any) {
     copyNodeRedTypeLibs(mts);
     followNodeRedTypeLibs(mts);
     registerHandlerSnippets(model => model.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION));
-    setExtraLib(
-        mts,
-        `${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`,
-        envDeclarePath,
-    );
-    applyContextDeclarations(mts);
+    setExtraLib(`${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`, envDeclarePath);
+    applyContextDeclarations();
 
     tsConfig.setDiagnosticsOptions({
         noSemanticValidation: false,
@@ -114,41 +133,3 @@ export function configMonaco(editor: any) {
         console.warn("[TS] configMonaco no model found on editor");
     }
 }
-
-const CONTEXT_INFERENCE_DELAY_MS = 800;
-let contextInferenceTimer: any;
-/** Invalidates worker results when inference is rescheduled or the dialog closes. */
-let inferenceGeneration = 0;
-
-async function quickInfoTextAt(editor: any, offset: number): Promise<string | undefined> {
-    const model = editor.getModel();
-    if (!model || model.getLanguageId() !== "typescript") return undefined;
-    const getWorker = await monacoTypeScriptApi().getTypeScriptWorker();
-    const worker = await getWorker(model.uri);
-    const quickInfo = await worker.getQuickInfoAtPosition(model.uri.toString(), offset);
-    return quickInfo?.displayParts?.map((part: any) => part.text).join("");
-}
-
-/** Re-derives what the open node stores in context from its code and refreshes the `get` types. */
-async function inferOpenNodeContextSets(node: any, generation: number) {
-    const editor = node.editor;
-    if (!editor || editor.type !== "monaco") return;
-    const text = editor.getValue();
-    const sets = await inferContextSetsWithQuickInfo(text, offset => quickInfoTextAt(editor, offset));
-    if (generation !== inferenceGeneration || window.currentNodeInstance !== node || node.editor !== editor
-        || editor.getValue() !== text) return;
-    contextTypeStore.replaceContributor(node.id, node.z || "", sets);
-    applyContextDeclarations(monacoTypeScriptApi());
-}
-
-// Each call site costs a round trip to the TypeScript worker and a changed declaration
-// re-validates every open model, so inference waits for a pause in typing.
-export function scheduleContextInference(node: any) {
-    clearTimeout(contextInferenceTimer);
-    const generation = ++inferenceGeneration;
-    contextInferenceTimer = setTimeout(() => {
-        inferOpenNodeContextSets(node, generation).catch(error => console.warn("[TS] Context type inference failed:", error));
-    }, CONTEXT_INFERENCE_DELAY_MS);
-}
-
-export function cancelContextInference() { inferenceGeneration++; clearTimeout(contextInferenceTimer); }

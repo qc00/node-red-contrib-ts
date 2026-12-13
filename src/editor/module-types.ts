@@ -1,22 +1,12 @@
 import type { CodeModuleTypeFiles, NodeCodeImports } from '../module-types';
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, removeExtraLibsWhere } from './monaco';
+import { postJson } from './admin-requests';
 
 declare const $: any;
 
 const UNTYPED_MODULE_LIB_PREFIX = 'file:///node-red-ts-libs/untyped/';
 const BUILTIN_REFERENCE_PATTERN = /(?:from\s+|import\(\s*)["'](?:node:)?([a-z_/]+)["']/g;
 const MAX_BUILTIN_DECLARATION_FILES = 60;
-
-function postJson<T>(url: string, body: unknown): Promise<T> {
-    return new Promise((resolve, reject) => {
-        $.ajax({ url, type: 'POST', contentType: 'application/json', data: JSON.stringify(body) }).done(resolve).fail(reject);
-    });
-}
-
-/** The runtime's own error message for a failed admin request, else the HTTP status text. */
-export function requestFailureReason(error: any): string {
-    return error?.responseJSON?.error || error?.statusText || String(error);
-}
 
 /** Asks the runtime to turn a node's old Modules, Type Declarations and On Start/Message/Stop fields into one module. */
 export async function requestLegacyConversion(legacy: Record<string, unknown>): Promise<string> {
@@ -75,3 +65,5 @@ export class EditorModuleTypeLoader {
         });
     }
 }
+
+export const moduleTypeLoader = new EditorModuleTypeLoader();

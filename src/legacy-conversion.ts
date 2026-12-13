@@ -1,6 +1,5 @@
-import * as path from 'path';
 import type { TypeScriptCompiler } from './compiler';
-import type { CompilerOptionValues } from './compiler-options';
+import { CompilerOptionValues, MODULE_RESOLUTION_KIND_NODE_NEXT, NODE_MODULE_KIND_NODE_NEXT, TextSpan, virtualPath } from './compiler-options';
 import { NODE_RED_HANDLER_SIGNATURES, ModuleLib } from './declarations';
 
 /** The fields a typescript node had before its code became one module. */
@@ -14,8 +13,6 @@ export interface LegacyNodeSections {
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_$][\w$]*$/;
 const PROPERTY_DOES_NOT_EXIST_CODE = 2339;
-const NODE_MODULE_KIND_NODE_NEXT = 199;
-const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
 
 const PROBE_OPTIONS: CompilerOptionValues = {
     module: NODE_MODULE_KIND_NODE_NEXT,
@@ -28,10 +25,6 @@ const PROBE_OPTIONS: CompilerOptionValues = {
     // An untyped package is then `any` instead of an error, and gets a default import like a CommonJS package.
     strict: false,
 };
-
-function virtualPath(userDir: string, fileName: string): string {
-    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-contrib-ts__/${fileName}`;
-}
 
 export function hasLegacySections(legacy: LegacyNodeSections): boolean {
     return Boolean(legacy.func || legacy.initialize || legacy.finalize || legacy.declare || legacy.libs?.length);
@@ -66,11 +59,6 @@ async function libsWithDefaultExport(compiler: TypeScriptCompiler, libs: ModuleL
 }
 
 const BODY_INDENT = '    ';
-
-interface TextSpan {
-    start: number;
-    end: number;
-}
 
 /** Spans of string and template literal text, whose lines must stay as they are. */
 function literalTextSpans(compiler: TypeScriptCompiler, sourceFile: any): TextSpan[] {

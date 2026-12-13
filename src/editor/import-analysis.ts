@@ -1,6 +1,6 @@
 import type { NodeCodeImports } from '../module-types';
 import type { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveAction } from './edit-dialog';
-import { requestFailureReason } from './module-types';
+import { requestFailureReason } from './admin-requests';
 
 export const IMPORT_ANALYSIS_DELAY_MS = 1500;
 

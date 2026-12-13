@@ -1,6 +1,6 @@
 import * as path from 'path';
 import type { TypeScriptCompiler } from './compiler';
-import type { CompilerOptionValues } from './compiler-options';
+import { CompilerOptionValues, MODULE_RESOLUTION_KIND_NODE_NEXT, NODE_MODULE_KIND_NODE_NEXT, virtualPath } from './compiler-options';
 import { builtinModules } from 'module';
 
 export interface ModuleTypeFile {
@@ -29,9 +29,6 @@ export interface CodeModuleTypeFiles {
 const MAX_FILES = 400;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 const TYPE_SOURCE_FILE_PATTERN = /\.[mc]?ts$/;
-const NODE_MODULE_KIND_NODE_NEXT = 199;
-const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
-const VIRTUAL_DIRECTORY_NAME = '__node-red-contrib-ts__';
 /** Cannot find module, no declaration file, and the variant suggesting another `moduleResolution`. */
 const UNRESOLVED_MODULE_CODES = [2307, 7016, 2792];
 
@@ -49,10 +46,6 @@ const RESOLUTION_OPTIONS: CompilerOptionValues = {
     allowJs: false,
     preserveSymlinks: true,
 };
-
-function virtualPath(userDir: string, fileName: string): string {
-    return `${path.resolve(userDir).replace(/\\/g, '/')}/${VIRTUAL_DIRECTORY_NAME}/${fileName}`;
-}
 
 interface ImportSpecifierNode {
     specifier: string;

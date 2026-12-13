@@ -24,6 +24,12 @@ export function describeMissingMonacoTypeScriptApi(): string {
         : `Monaco is not loaded in this page; Node-RED's code editor setting is '${configuredEditor}'`;
 }
 
+/** Adds or replaces an extra lib, unless it already has this content: a changed lib re-validates every open model. */
+export function setExtraLib(content: string, filePath: string) {
+    const tsDefaults = monacoTypeScriptApi().typescriptDefaults;
+    if (tsDefaults.getExtraLibs()[filePath]?.content !== content) tsDefaults.addExtraLib(content, filePath);
+}
+
 /** Removes extra libs by path; Monaco only offers replacing the whole set. */
 export function removeExtraLibsWhere(shouldRemove: (filePath: string) => boolean) {
     const tsDefaults = monacoTypeScriptApi().typescriptDefaults;
