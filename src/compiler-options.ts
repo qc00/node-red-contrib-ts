@@ -1,5 +1,5 @@
 import * as path from 'path';
-import type { TypeScriptCompiler } from './compiler';
+import type { TypeScriptCompiler } from './compiler-process';
 
 export const NODE_MODULE_KIND_NODE_NEXT = 199;
 export const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
@@ -27,6 +27,9 @@ export interface ResolvedCompilerOptions {
     options: CompilerOptionValues;
     /** The effective `compilerOptions` in tsconfig.json form. */
     json: Record<string, unknown>;
+    /** Problems that make the tsconfig unusable: a node using it does not compile. */
+    errors: string[];
+    /** Parts of the tsconfig this node ignores. */
     warnings: string[];
     /** Identifies nodes that can share one check program. */
     key: string;
@@ -59,6 +62,7 @@ export async function resolveCompilerOptions(
     tsconfigText: string | undefined,
     basePath: string,
 ): Promise<ResolvedCompilerOptions> {
+    const errors: string[] = [];
     const warnings: string[] = [];
     let userOptions: Record<string, unknown> = {};
 
@@ -67,10 +71,10 @@ export async function resolveCompilerOptions(
         try {
             config = await compiler.readConfigText(tsconfigText);
         } catch (error: any) {
-            warnings.push(`tsconfig is not valid JSON: ${error?.message || error}`);
+            errors.push(`tsconfig is not valid JSON: ${error?.message || error}`);
         }
         if (config !== undefined && (config === null || typeof config !== 'object' || Array.isArray(config))) {
-            warnings.push('tsconfig must be an object');
+            errors.push('tsconfig must be an object');
         } else if (config) {
             for (const key of Object.keys(config)) {
                 if (!HONOURED_TOP_LEVEL_KEYS.includes(key)) {
@@ -96,7 +100,7 @@ export async function resolveCompilerOptions(
 
     const converted = await compiler.api.parseJsonConfigFileContent({ compilerOptions: json, files: [] }, { configDirectory: basePath });
     for (const error of converted.errors) {
-        if (!NO_INPUT_DIAGNOSTIC_CODES.includes(error.code)) warnings.push(error.text);
+        if (!NO_INPUT_DIAGNOSTIC_CODES.includes(error.code)) errors.push(error.text);
     }
     const options = converted.options as CompilerOptionValues;
 
@@ -108,6 +112,7 @@ export async function resolveCompilerOptions(
     return {
         options: { ...options, ...FORCED_CHECK_OPTIONS },
         json,
+        errors,
         warnings,
         key: JSON.stringify(json),
         emitOptions,

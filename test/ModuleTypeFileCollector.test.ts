@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { collectCodeTypeFiles } from '../src/module-types';
 import { TypeCheckFixture } from './support/TypeCheckFixture';
 
 describe('collectCodeTypeFiles', () => {
     const packages = new TypeCheckFixture();
     after(async () => { await packages.dispose(); });
-    const collect = (code: string) => packages.compiler.collectCodeTypes(code);
+    const collect = (code: string) => packages.compiler.useFailingFast(c => collectCodeTypeFiles(c, code, packages.userDir));
     const paths = async (moduleName: string) => (await collect(`import ${JSON.stringify(moduleName)};\n`)).files.map(file => file.path).sort();
 
     it('lists the imports, telling run-time imports from type-only ones', async () => {

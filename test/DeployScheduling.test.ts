@@ -65,7 +65,7 @@ it('does not send stale reports to a node replaced during a batch', async () => 
     }, log);
     const registration = {
         definition: { id: 'n', flowId: 'f', libs: [], declare: '', initialize: '', func: '', finalize: '' },
-        tsconfig: undefined, log() {}, warn: (message: string) => warnings.push(message),
+        compilerOptions: Promise.resolve({} as any), log() {}, warn: (message: string) => warnings.push(message),
     };
     checks.register('n', registration);
     const done = checks.schedule('one');
@@ -76,4 +76,21 @@ it('does not send stale reports to a node replaced during a batch', async () => 
     release();
     await done;
     assert.deepEqual(warnings, []);
+});
+
+it('leaves out a node whose code or tsconfig failed', async () => {
+    const checked: string[][] = [];
+    const checks = new DeployTypeCheckCoordinator(async (rev, targets) => {
+        checked.push(targets.map(target => target.instanceId));
+        return empty(rev);
+    }, log);
+    const definition = { id: 'n', flowId: 'f', code: '' };
+    const failed = Promise.reject(new Error('failed'));
+    failed.catch(() => {});
+    const registration = { log() {}, warn() {} };
+    checks.register('ok', { ...registration, definition, compilerOptions: Promise.resolve({} as any) });
+    checks.register('bad-code', { ...registration, definition: failed as any, compilerOptions: Promise.resolve({} as any) });
+    checks.register('bad-tsconfig', { ...registration, definition, compilerOptions: failed as any });
+    await checks.schedule('one');
+    assert.deepEqual(checked, [['ok']]);
 });

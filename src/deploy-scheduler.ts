@@ -1,18 +1,11 @@
-import type { TypeCheckProgressSink } from './type-checker';
+import type { NodeSourceDefinition, TypeCheckProgressSink, TypeCheckTarget } from './type-checker';
+import type { ResolvedCompilerOptions } from './compiler-options';
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot } from './context-types';
-import type { NodeSourceDefinition } from './type-checker';
-
-export interface TypeCheckRequestTarget {
-    /** Unique per running node; several subflow instances share one definition id. */
-    instanceId: string;
-    definition: NodeSourceDefinition;
-    tsconfig: string | undefined;
-}
 
 export interface TypeCheckNodeRegistration {
     /** A promise while the node's code is still being converted from the four-section form. */
     definition: NodeSourceDefinition | Promise<NodeSourceDefinition>;
-    tsconfig: string | undefined;
+    compilerOptions: Promise<ResolvedCompilerOptions>;
     log(message: string): void;
     warn(message: string): void;
 }
@@ -24,7 +17,7 @@ export interface TypeCheckLogger {
 
 export type TypeCheckRunner = (
     rev: string | undefined,
-    targets: TypeCheckRequestTarget[],
+    targets: TypeCheckTarget[],
     progress: TypeCheckProgressSink,
 ) => Promise<ContextTypeRegistrySnapshot>;
 
@@ -75,12 +68,12 @@ export class DeployTypeCheckCoordinator {
 
     private async runBatch(rev: string | undefined) {
         const batch = new Map(this.registrations);
-        const targets: TypeCheckRequestTarget[] = [];
+        const targets: TypeCheckTarget[] = [];
         for (const [instanceId, registration] of batch) {
             try {
-                targets.push({ instanceId, definition: await registration.definition, tsconfig: registration.tsconfig });
+                targets.push({ instanceId, definition: await registration.definition, compilerOptions: await registration.compilerOptions });
             } catch {
-                // The node reports its own conversion failure and has no code to check.
+                // The node reports its own conversion or tsconfig failure and has nothing to check.
             }
         }
 

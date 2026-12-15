@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { resolveCompilerOptions as resolveWith } from '../src/compiler-options';
-import { startTypeScriptCompiler, TypeScriptCompiler } from '../src/compiler';
+import { startTypeScriptCompiler, TypeScriptCompiler } from '../src/compiler-process';
 
 const MODULE_KIND_NODE_NEXT = 199;
 const MODULE_KIND_PRESERVE = 200;
@@ -43,12 +43,14 @@ describe('resolveCompilerOptions', () => {
             'compilerOptions.outDir is ignored: the node controls its own output',
         ]);
         assert.equal(resolved.json.moduleResolution, undefined);
+        assert.deepEqual(resolved.errors, []);
     });
 
-    it('reports invalid JSON and unknown options', async () => {
-        assert.match((await resolveCompilerOptions('{ "compilerOptions": ', '/base')).warnings.join('\n'), /not valid JSON/);
-        assert.match((await resolveCompilerOptions('{ "compilerOptions": { "strictt": true } }', '/base')).warnings.join('\n'), /Unknown compiler option 'strictt'/);
-        assert.match((await resolveCompilerOptions('[]', '/base')).warnings.join('\n'), /must be an object/);
+    it('reports invalid JSON, a value that is not an object, and options the compiler rejects as errors', async () => {
+        assert.match((await resolveCompilerOptions('{ "compilerOptions": ', '/base')).errors.join('\n'), /not valid JSON/);
+        assert.match((await resolveCompilerOptions('{ "compilerOptions": { "strictt": true } }', '/base')).errors.join('\n'), /Unknown compiler option 'strictt'/);
+        assert.match((await resolveCompilerOptions('{ "compilerOptions": { "strict": "yes" } }', '/base')).errors.join('\n'), /strict/);
+        assert.match((await resolveCompilerOptions('[]', '/base')).errors.join('\n'), /must be an object/);
     });
 
     it('gives different keys to different effective options', async () => {

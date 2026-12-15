@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DeployTypeCheckCoordinator, TypeCheckNodeRegistration } from '../../src/deploy-scheduler';
-import { CompilerRuntime } from '../../src/compiler';
-import type { NodeSourceDefinition } from '../../src/type-checker';
+import { Compiler } from '../../src/compiler-interface';
+import { resolveCompilerOptions } from '../../src/compiler-options';
+import { DeployTypeChecker, NodeSourceDefinition } from '../../src/type-checker';
 
 const PACKAGES: Record<string, string> = {
     'node_modules/esmlib/package.json': '{"name":"esmlib","type":"module","exports":{".":{"types":"./index.d.mts","default":"./index.mjs"}}}',
@@ -41,8 +42,7 @@ export class TypeCheckFixture {
     readonly warnings = new Map<string, string[]>();
     readonly log: string[] = [];
     readonly service: DeployTypeCheckCoordinator;
-    readonly compilerClient: CompilerRuntime;
-    readonly compiler: CompilerRuntime;
+    readonly compiler: Compiler;
 
     constructor() {
         for (const [relativePath, content] of Object.entries(PACKAGES)) {
@@ -53,10 +53,10 @@ export class TypeCheckFixture {
         mkdirSync(join(this.userDir, 'node_modules/@local'), { recursive: true });
         symlinkSync('../../rxnr', join(this.userDir, 'node_modules/@local/rxnr'));
         const logger = { info: (message: string) => { this.log.push(message); }, warn: (message: string) => { this.log.push(message); } };
-        this.compiler = new CompilerRuntime(this.userDir, logger);
-        this.compilerClient = this.compiler;
+        this.compiler = new Compiler(this.userDir, logger);
+        const typeChecker = new DeployTypeChecker(this.userDir);
         this.service = new DeployTypeCheckCoordinator(
-            (rev, targets, progress) => this.compiler.typeCheck(rev, targets, progress),
+            (rev, targets, progress) => this.compiler.useWithRestart(c => typeChecker.check(c, rev, targets, progress)),
             { info: message => this.log.push(message), warn: message => this.log.push(message) },
         );
     }
@@ -64,7 +64,7 @@ export class TypeCheckFixture {
     addNode(definition: Partial<NodeSourceDefinition> & { id: string }, tsconfig?: string): TypeCheckNodeRegistration {
         const target: TypeCheckNodeRegistration = {
             definition: { flowId: 'flow1', code: '', ...definition },
-            tsconfig,
+            compilerOptions: this.resolveCompilerOptions(tsconfig),
             log: () => {},
             warn: message => {
                 const list = this.warnings.get(definition.id) || [];
@@ -81,12 +81,16 @@ export class TypeCheckFixture {
         await this.service.schedule(rev);
     }
 
+    resolveCompilerOptions(tsconfig: string | undefined) {
+        return this.compiler.useWithRestart(c => resolveCompilerOptions(c, tsconfig, this.userDir));
+    }
+
     warningsOf(nodeId: string): string {
         return (this.warnings.get(nodeId) || []).join('\n');
     }
 
     async dispose() {
-        await this.compilerClient.shutdown();
+        await this.compiler.shutdown();
         rmSync(this.userDir, { recursive: true, force: true });
     }
 }

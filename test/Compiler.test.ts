@@ -1,22 +1,37 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { CompilerRuntime } from '../src/compiler';
+import { Compiler, transpileNodeCode } from '../src/compiler-interface';
+import { resolveCompilerOptions } from '../src/compiler-options';
+import { DeployTypeChecker } from '../src/type-checker';
 import { TypeCheckFixture } from './support/TypeCheckFixture';
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-describe('TypeScriptCompilerClient', () => {
+describe('Compiler', () => {
     const packages = new TypeCheckFixture();
-    const clients: CompilerRuntime[] = [];
+    const compilers: Compiler[] = [];
     const newService = () => {
         const log: string[] = [];
-        const client = new CompilerRuntime(packages.userDir, { info: m => { log.push(m); }, warn: m => { log.push(m); } });
-        clients.push(client);
-        return { client, log, service: client };
+        const client = new Compiler(packages.userDir, { info: m => { log.push(m); }, warn: m => { log.push(m); } });
+        compilers.push(client);
+        const resolve = (tsconfig: string | undefined) => client.useWithRestart(c => resolveCompilerOptions(c, tsconfig, packages.userDir));
+        const typeChecker = new DeployTypeChecker(packages.userDir);
+        const service = {
+            resolveCompilerOptions: resolve,
+            transpile: async (code: string, tsconfig: string | undefined) => {
+                const { emitOptions } = await resolve(tsconfig);
+                return client.useWithRestart(c => transpileNodeCode(c, code, emitOptions, packages.userDir));
+            },
+            typeCheck: async (rev: string, targets: { instanceId: string; definition: any; tsconfig: string | undefined }[], progress: any) => {
+                const resolved = await Promise.all(targets.map(async ({ tsconfig, ...target }) => ({ ...target, compilerOptions: await resolve(tsconfig) })));
+                return client.useWithRestart(c => typeChecker.check(c, rev, resolved, progress));
+            },
+        };
+        return { client, log, service };
     };
     const count = (log: string[], text: string) => log.filter(line => line.includes(text)).length;
     after(async () => {
-        for (const client of clients) await client.shutdown();
+        for (const client of compilers) await client.shutdown();
         await packages.dispose();
     });
 
@@ -79,7 +94,7 @@ describe('TypeScriptCompilerClient', () => {
         const { client, service, log } = newService();
         client.registerSettings('config', { keepAlive: true, idleTimeoutSeconds: 30 });
         await service.resolveCompilerOptions('');
-        await client.use(async compiler => { process.kill((compiler.api as any).client.process.pid, 'SIGKILL'); });
+        await client.useFailingFast(async compiler => { process.kill((compiler.api as any).client.process.pid, 'SIGKILL'); });
         await wait(200);
         const resolved = await service.resolveCompilerOptions('{ "compilerOptions": { "strict": true } }');
         assert.equal(resolved.options.strict, true);
@@ -93,12 +108,17 @@ describe('TypeScriptCompilerClient', () => {
         // On SIGTERM the compiler stays up for a while but fails every request.
         it(`still transpiles after the compiler process got ${signal}`, async () => {
             const { client, service, log } = newService();
-            await service.transpile('1', undefined);
-            await client.use(async compiler => { process.kill((compiler.api as any).client.process.pid, signal); });
+            const { emitOptions } = await service.resolveCompilerOptions(undefined);
+            const kill = () => client.useFailingFast(async compiler => { process.kill((compiler.api as any).client.process.pid, signal); });
+            await kill();
             await wait(200);
-            const transpiled = await service.transpile('const y: number = 3;', undefined);
+            const transpiled = await client.useWithRestart(c => transpileNodeCode(c, 'const y: number = 3;', emitOptions, packages.userDir));
             assert.match(transpiled.output, /const y = 3;/);
             assert.equal(count(log, 'TypeScript compiler started in'), 2);
+            await kill();
+            await wait(200);
+            assert.equal((await service.resolveCompilerOptions('{ "compilerOptions": { "strict": true } }')).options.strict, true);
+            assert.equal(count(log, 'TypeScript compiler started in'), 3);
         });
     }
 });

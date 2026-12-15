@@ -37,9 +37,9 @@ it('ignores obsolete config warnings and cancels work when the dialog closes', a
         t.mock.timers.tick(500);
         assert.equal(responses.length, 2);
         assert.ok(aborted.has(0), 'the first request is aborted when the second starts');
-        responses[1]({ warnings: [] });
+        responses[1]({ errors: [], warnings: [] });
         await settle();
-        responses[0]({ warnings: [] });
+        responses[0]({ errors: [], warnings: [] });
         await settle();
         assert.equal(renders, 1);
         change();
@@ -47,7 +47,7 @@ it('ignores obsolete config warnings and cancels work when the dialog closes', a
         change(); // This pending timer must be cancelled on close.
         definition.oneditcancel.call(node);
         assert.ok(aborted.has(2), 'closing aborts the request in flight');
-        responses[2]({ warnings: [] });
+        responses[2]({ errors: [], warnings: [] });
         await settle();
         t.mock.timers.tick(500);
         assert.equal(renders, 1);

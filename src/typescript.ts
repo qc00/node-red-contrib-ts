@@ -2,8 +2,10 @@ import { NodeAPI, Node, NodeDef } from 'node-red';
 import * as vm from 'vm';
 import { registerTypeScriptAdminRoutes } from './routes';
 import { DeployTypeCheckCoordinator } from './deploy-scheduler';
-import { DEFAULT_IDLE_TIMEOUT_SECONDS, CompilerRuntime, TranspiledNodeCode } from './compiler';
-import type { NodeSourceDefinition } from './type-checker';
+import { Compiler, DEFAULT_IDLE_TIMEOUT_SECONDS, TranspiledNodeCode, transpileNodeCode } from './compiler-interface';
+import { ResolvedCompilerOptions, resolveCompilerOptions } from './compiler-options';
+import { convertLegacyNode } from './legacy-conversion';
+import { DeployTypeChecker, NodeSourceDefinition } from './type-checker';
 
 interface TypeScriptNodeDef extends NodeDef {
     name: string;
@@ -30,7 +32,8 @@ interface TypeScriptConfigNodeDef extends NodeDef {
 }
 
 interface TypeScriptConfigNode extends Node {
-    tsconfig: string | undefined;
+    /** Rejected when the tsconfig has errors: a node using it does not compile. */
+    compilerOptions: Promise<ResolvedCompilerOptions>;
     persistentService: boolean;
 }
 
@@ -126,11 +129,12 @@ const sendResults = (send: SendFun, msgid: string, msgs: any) => {
 }
 
 async function compileTypeScript(node: TsNode, code: string): Promise<TranspiledNodeCode> {
+    const { emitOptions } = await node.compilerOptions;
     node.log(`Compiling TypeScript (${code.length} chars)`);
     const startedAt = Date.now();
     let result: TranspiledNodeCode;
     try {
-        result = await node.typeScriptCompiler.transpile(code, node.tsconfig);
+        result = await node.compiler.useWithRestart(c => transpileNodeCode(c, code, emitOptions, node.compiler.userDir));
     } catch (error: any) {
         throw new Error(`Compilation failed: ${error?.message || error}`);
     }
@@ -326,8 +330,8 @@ interface TsNode extends Node {
     timeouts: Set<any>;
     intervals: Set<any>;
     def: TypeScriptNodeDef;
-    tsconfig: string | undefined;
-    typeScriptCompiler: CompilerRuntime;
+    compilerOptions: Promise<ResolvedCompilerOptions>;
+    compiler: Compiler;
     /** The node's module, converted first if the node still has the four-section form. */
     code: Promise<string>;
     _path: string;
@@ -343,32 +347,35 @@ interface TsNode extends Node {
 
 export = (RED: NodeAPI) => {
     const userDir = (RED.settings as any).userDir || process.cwd();
-    const typeScriptCompiler = new CompilerRuntime(userDir, RED.log);
+    const compiler = new Compiler(userDir, RED.log);
+    const typeChecker = new DeployTypeChecker(userDir);
     const typeCheckService = new DeployTypeCheckCoordinator(
-        (rev, targets, progress) => typeScriptCompiler.typeCheck(rev, targets, progress),
+        (rev, targets, progress) => compiler.useWithRestart(c => typeChecker.check(c, rev, targets, progress)),
         RED.log,
     );
-    registerTypeScriptAdminRoutes(RED, typeCheckService, typeScriptCompiler);
+    registerTypeScriptAdminRoutes(RED, typeCheckService, compiler);
+    const resolveTsconfig = (tsconfig: string | undefined) => compiler.useWithRestart(c => resolveCompilerOptions(c, tsconfig, userDir));
     RED.events.on('flows:started', (event: any) => {
         typeCheckService.schedule(event?.config?.rev);
     });
 
     const TypeScriptConfigNode = function(this: TypeScriptConfigNode, def: TypeScriptConfigNodeDef) {
         RED.nodes.createNode(this, def);
-        this.tsconfig = def.tsconfig;
         this.persistentService = def.persistentService === true;
 
         const idleTimeoutSeconds = Number(def.idleTimeoutSeconds);
-        typeScriptCompiler.registerSettings(this.id, {
+        compiler.registerSettings(this.id, {
             keepAlive: this.persistentService,
             idleTimeoutSeconds: def.idleTimeoutSeconds !== '' && idleTimeoutSeconds >= 0 ? idleTimeoutSeconds : DEFAULT_IDLE_TIMEOUT_SECONDS,
         });
-        this.on('close', () => typeScriptCompiler.unregisterSettings(this.id));
+        this.on('close', () => compiler.unregisterSettings(this.id));
 
-        typeScriptCompiler.resolveCompilerOptions(def.tsconfig).then(
-            resolved => { for (const warning of resolved.warnings) this.warn(`tsconfig: ${warning}`); },
-            error => this.warn(`tsconfig could not be checked: ${error?.message || error}`),
-        );
+        this.compilerOptions = resolveTsconfig(def.tsconfig).then(resolved => {
+            for (const warning of resolved.warnings) this.warn(`tsconfig: ${warning}`);
+            if (resolved.errors.length) throw new Error(`tsconfig has errors: ${resolved.errors.join('; ')}`);
+            return resolved;
+        }, error => { throw new Error(`tsconfig could not be checked: ${error?.message || error}`); });
+        this.compilerOptions.catch(error => this.error(error?.message || error));
     };
     RED.nodes.registerType("typescript-config", TypeScriptConfigNode as any);
 
@@ -378,17 +385,18 @@ export = (RED: NodeAPI) => {
         this.RED = RED;
 
         const configNode = def.tsconfig ? RED.nodes.getNode(def.tsconfig) as TypeScriptConfigNode | undefined : undefined;
-        this.tsconfig = configNode?.tsconfig;
-        this.typeScriptCompiler = typeScriptCompiler;
+        this.compilerOptions = configNode?.compilerOptions ?? resolveTsconfig(undefined);
+        this.compilerOptions.catch(() => {});
+        this.compiler = compiler;
         this.code = def.code
             ? Promise.resolve(def.code)
-            : typeScriptCompiler.convertLegacy({
+            : compiler.useWithRestart(c => convertLegacyNode(c, {
                 libs: def.libs,
                 declare: def.declare,
                 initialize: def.initialize,
                 func: def.func,
                 finalize: def.finalize,
-            });
+            }, userDir));
         this.code.catch(error => this.error(`Could not convert the node's code to a module: ${error?.message || error}`));
         const definition: Promise<NodeSourceDefinition> = this.code.then(code => ({
             id: def._alias || def.id,
@@ -398,7 +406,7 @@ export = (RED: NodeAPI) => {
         definition.catch(() => {});
         typeCheckService.register(this.id, {
             definition,
-            tsconfig: this.tsconfig,
+            compilerOptions: this.compilerOptions,
             log: message => this.log(message),
             warn: message => this.warn(message),
         });

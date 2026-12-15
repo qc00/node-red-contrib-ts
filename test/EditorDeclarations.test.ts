@@ -11,7 +11,7 @@ describe('editor declarations', () => {
     const userDir = packages.userDir;
 
     it('types the imports of the code module like the deploy-time check', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, {
+        const program = await EditorProgramFixture.create(packages, {
             userDir,
             tsconfig: STRICT,
             code: [
@@ -36,7 +36,7 @@ describe('editor declarations', () => {
     });
 
     it('lets onMessage return on some paths only under noImplicitReturns', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, {
+        const program = await EditorProgramFixture.create(packages, {
             userDir,
             tsconfig: '{ "compilerOptions": { "strict": true, "noImplicitReturns": true } }',
             code: inOnMessage('if (msg.payload) return msg;'),
@@ -45,7 +45,7 @@ describe('editor declarations', () => {
     });
 
     it('generates declaration files without problems of their own', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, { userDir, code: inOnMessage('return msg;') });
+        const program = await EditorProgramFixture.create(packages, { userDir, code: inOnMessage('return msg;') });
         for (const filePath of program.generatedFilePaths()) {
             const codes = program.diagnosticsOf(filePath).map(d => d.match(/TS\d+/)![0]);
             // The fixture loads @types/node unmodified; the editor strips its `declare var global` (copyNodeRedTypeLibs).
@@ -54,7 +54,7 @@ describe('editor declarations', () => {
     });
 
     it('accepts what the reference declarations accept and rejects what they reject', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, {
+        const program = await EditorProgramFixture.create(packages, {
             userDir,
             tsconfig: STRICT,
             code: inOnMessage([
@@ -93,7 +93,7 @@ describe('editor declarations', () => {
     });
 
     it('lets the code extend NodeMessage', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, {
+        const program = await EditorProgramFixture.create(packages, {
             userDir,
             tsconfig: STRICT,
             code: 'declare global { interface NodeMessage { payload?: { userId: number } } }\n'
@@ -112,7 +112,7 @@ describe('editor declarations', () => {
             'flow.set("stored", 1, "file"); flow.set(dynamicKey, 1); other.flow.set("no", 1); myflow.set("no", 1);',
         ].join('\n');
         const code = `import * as path from "path";\ndeclare const dynamicKey: string; declare const other: any; declare const myflow: any;\n${inOnMessage(body)}`;
-        const program = await EditorProgramFixture.create(packages.compiler, { userDir, tsconfig: STRICT, code });
+        const program = await EditorProgramFixture.create(packages, { userDir, tsconfig: STRICT, code });
         const sets = await inferContextSetsWithQuickInfo(code, async offset => program.quickInfoAt(offset));
 
         packages.addNode({ id: 'same', code }, STRICT);
@@ -132,7 +132,7 @@ describe('editor declarations', () => {
     });
 
     it('types get in the editor from the key types', async () => {
-        const program = await EditorProgramFixture.create(packages.compiler, {
+        const program = await EditorProgramFixture.create(packages, {
             userDir,
             tsconfig: STRICT,
             keyTypes: { node: {}, flow: { count: 'number', u: '({ kind: "a"; x: number; }) | ({ kind: "b"; y: string; })' }, global: {} },

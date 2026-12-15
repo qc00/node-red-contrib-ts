@@ -6,6 +6,7 @@ export interface CompilerOptionsResponse {
     /** In the compiler's own form (enum numbers, lib file names). */
     options: Record<string, unknown>;
     json: Record<string, unknown>;
+    errors: string[];
     warnings: string[];
 }
 
@@ -91,10 +92,11 @@ RED.nodes.registerType("typescript-config", {
             latestWarningsRequest = requestCompilerOptions(node.tsconfigEditor.getValue(), latestWarningsRequest);
             latestWarningsRequest.then(response => {
                 const list = $("#node-config-tsconfig-warnings").empty();
-                for (const warning of response.warnings) {
-                    $("<li/>").text(warning).appendTo(list);
+                const problems = [...response.errors.map(error => `Error: ${error}`), ...response.warnings];
+                for (const problem of problems) {
+                    $("<li/>").text(problem).appendTo(list);
                 }
-                list.toggle(response.warnings.length > 0);
+                list.toggle(problems.length > 0);
             }).catch((error: JQuery.jqXHR) => {
                 if (error.statusText !== SUPERSEDED_ABORT_STATUS) console.warn("[TS] Failed to validate tsconfig:", error);
             });

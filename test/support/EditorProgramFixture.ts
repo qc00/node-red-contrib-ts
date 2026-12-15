@@ -1,8 +1,8 @@
 import { NODE_RED_HANDLER_SIGNATURES } from '../../src/declarations';
 import ts from 'typescript5';
-import type { CompilerRuntime } from '../../src/compiler';
 import { ContextScopeKeyTypes, EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations } from '../../src/context-types';
 import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../../src/declarations';
+import type { TypeCheckFixture } from './TypeCheckFixture';
 
 export interface EditorProgramInput {
     userDir: string;
@@ -27,8 +27,8 @@ export class EditorProgramFixture {
     readonly service: ts.LanguageService;
     private files = new Map<string, string>();
 
-    static async create(compiler: CompilerRuntime, input: EditorProgramInput): Promise<EditorProgramFixture> {
-        return new EditorProgramFixture(input, (await compiler.resolveCompilerOptions(input.tsconfig)).options);
+    static async create(packages: TypeCheckFixture, input: EditorProgramInput): Promise<EditorProgramFixture> {
+        return new EditorProgramFixture(input, (await packages.resolveCompilerOptions(input.tsconfig)).options);
     }
 
     private constructor(input: EditorProgramInput, resolvedOptions: Record<string, unknown>) {

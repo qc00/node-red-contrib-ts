@@ -1,4 +1,4 @@
-import type { TypeScriptCompiler } from './compiler';
+import type { TypeScriptCompiler } from './compiler-process';
 import { CompilerOptionValues, MODULE_RESOLUTION_KIND_NODE_NEXT, NODE_MODULE_KIND_NODE_NEXT, TextSpan, virtualPath } from './compiler-options';
 import { NODE_RED_HANDLER_SIGNATURES, ModuleLib } from './declarations';
 

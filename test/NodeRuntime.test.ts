@@ -147,6 +147,14 @@ describe('the node runtime', () => {
         assert.deepEqual(node.errors, []);
     });
 
+    it('fails the config node with an invalid tsconfig, and every node using it', async () => {
+        const config = new Config({ id: 'invalid', tsconfig: '{ "compilerOptions": { "strictt": true } }', idleTimeoutSeconds: '0.2' });
+        const node = start({ tsconfig: 'invalid', code: 'export function onMessage(msg: NodeMessage) { return msg; }\n' });
+        assert.deepEqual(await send(node, {}), []);
+        assert.match(config.errors.join('\n'), /tsconfig has errors: .*Unknown compiler option 'strictt'/);
+        assert.match(node.errors.join('\n'), /Compilation error: .*tsconfig has errors/);
+    });
+
         it('fails only when the code uses a module that cannot be loaded', async () => {
         const typeOnly = start({ code: 'import type { Missing } from "not-installed";\nexport function onMessage(msg: NodeMessage) { const m: Missing | undefined = undefined; return msg; }\n' });
         assert.equal((await send(typeOnly, { payload: 'ok' }))[0].payload, 'ok');

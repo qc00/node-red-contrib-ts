@@ -1,6 +1,6 @@
 import * as path from 'path';
 import type { Program, Snapshot, Checker } from 'typescript/async';
-import type { TypeScriptCompiler } from './compiler';
+import type { TypeScriptCompiler } from './compiler-process';
 import { EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations, ContextTypeRegistry, ContextTypeRegistryEntry, ContextTypeRegistrySnapshot, ContextScope, InferredContextSet } from './context-types';
 import { NODE_RED_ENV_DECLARATION_FILE_NAME, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from './declarations';
 import { CompilerOptionValues, ResolvedCompilerOptions, TextSpan, virtualDirectory } from './compiler-options';

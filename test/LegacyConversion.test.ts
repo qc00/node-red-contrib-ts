@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
+import { convertLegacyNode, LegacyNodeSections } from '../src/legacy-conversion';
 import { EditorProgramFixture } from './support/EditorProgramFixture';
 import { STRICT, TypeCheckFixture } from './support/TypeCheckFixture';
 
 describe('converting a four-section node', () => {
     const packages = new TypeCheckFixture();
     after(async () => { await packages.dispose(); });
+    const convertLegacy = (sections: LegacyNodeSections) => packages.compiler.useWithRestart(c => convertLegacyNode(c, sections, packages.userDir));
 
     const legacy = {
         libs: [
@@ -19,7 +21,7 @@ describe('converting a four-section node', () => {
     };
 
     it('imports each lib the way default || module resolved it and indents the sections as handler bodies', async () => {
-        const code = await packages.compiler.convertLegacy(legacy);
+        const code = await convertLegacy(legacy);
         assert.equal(code, [
             'import Client from "esmlib";',
             'import * as nodef from "nodef";',
@@ -49,15 +51,15 @@ describe('converting a four-section node', () => {
     });
 
     it('gives no code for a node without any', async () => {
-        assert.equal(await packages.compiler.convertLegacy({ libs: [], declare: '', initialize: ' ', func: '', finalize: '\n' }), '');
+        assert.equal(await convertLegacy({ libs: [], declare: '', initialize: ' ', func: '', finalize: '\n' }), '');
     });
 
     it('gives code that passes the deploy-time check and the editor\'s compiler', async () => {
-        const code = await packages.compiler.convertLegacy({ ...legacy, libs: legacy.libs.slice(0, 4) });
+        const code = await convertLegacy({ ...legacy, libs: legacy.libs.slice(0, 4) });
         packages.addNode({ id: 'converted', code }, STRICT);
         await packages.check();
         assert.equal(packages.warningsOf('converted'), '');
-        const editor = await EditorProgramFixture.create(packages.compiler, { userDir: packages.userDir, tsconfig: STRICT, code });
+        const editor = await EditorProgramFixture.create(packages, { userDir: packages.userDir, tsconfig: STRICT, code });
         assert.deepEqual(editor.bodyDiagnostics(), []);
     });
 });
