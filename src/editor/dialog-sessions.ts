@@ -1,9 +1,9 @@
 import type { NodeCodeImports } from '../module-types';
-import { NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS, requestFailureReason } from './admin-requests';
+import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 import { applyContextDeclarations, contextTypeStore, inferContextSetsInEditor } from './context-types';
 import { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './edit-dialog';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './import-analysis';
-import { moduleTypeLoader, requestCodeImports, requestLegacyConversion } from './module-types';
+import { moduleTypeLoader, requestCodeImports, requestLegacyConversion, requestModuleTypes } from './module-types';
 import { configMonaco } from './setup';
 
 declare const RED: any;
@@ -21,46 +21,81 @@ function libsOf(imports: NodeCodeImports) {
     return imports.runtime.map(module => ({ var: '', module }));
 }
 
+/** What the session uses of the typescript node whose dialog is open. */
+export interface TypeScriptNodeEditDialogNode {
+    id: string;
+    z?: string;
+    libs?: { var: string; module: string }[];
+    noerr?: number;
+    dialogSession?: TypeScriptNodeEditDialogSession;
+}
+
+/** What the session uses of the code editor `RED.editor.createEditor` returns. */
+export interface NodeRedCodeEditor {
+    readonly type?: string;
+    getValue(): string;
+    setValue(value: string, cursorPosition?: number): void;
+    getSession(): { on(event: 'change', listener: () => void): void; getAnnotations(): { type: string }[] };
+    focus(): void;
+    resize(): void;
+    destroy(): void;
+}
+
 /** Everything one open edit dialog of a typescript node owns; Node-RED's dialog callbacks delegate to it. */
 export class TypeScriptNodeEditDialogSession {
-    /** False while the code of a node saved before its code became one module is being converted; saving then keeps the old fields. */
-    private codeReady: boolean;
+    /** False until `open()`, and while the code of a node saved before its code became one module is being converted; saving then keeps the old fields. */
+    private codeReady = false;
+    private readonly footerStatus: EditDialogFooterStatusView;
     private readonly importsTracker: CodeImportAnalysisTracker;
     private readonly importAnalysisPreSaveAction: ImportAnalysisPreSaveAction;
-    private readonly preSaveActionRunner: EditDialogPreSaveActionRunner;
+    private preSaveActionRunner: EditDialogPreSaveActionRunner | undefined;
     private contextInference = new AbortController();
-    private legacyConversionRequest: JQuery.jqXHR = NOTHING_TO_ABORT;
+    private readonly legacyConversionRequests = new LatestAdminRequestSender();
+    private readonly typingsRequests = new LatestAdminRequestSender();
     private expandedEditorSubscriptions: { dispose(): void }[] = [];
 
     constructor(
-        private readonly node: any,
-        readonly editor: any,
-        tray: JQuery,
-        /** The old fields of a node saved before its code became one module, else `undefined`. */
-        legacyToConvert: Record<string, unknown> | undefined,
+        private readonly node: TypeScriptNodeEditDialogNode,
+        readonly editor: NodeRedCodeEditor,
+        private readonly tray: JQuery,
     ) {
-        this.codeReady = !legacyToConvert;
-        const footerStatus = new EditDialogFooterStatusView(tray);
-        this.importsTracker = new CodeImportAnalysisTracker(requestCodeImports, (_imports, code) => {
-            moduleTypeLoader.load(code).then(() => footerStatus.clear(TYPINGS_FOOTER_STATUS), error => {
-                console.warn("[TS] Loading the typings of the node's imports failed:", error);
-                footerStatus.show(TYPINGS_FOOTER_STATUS, `Could not load the typings of the imports (${requestFailureReason(error)}).`);
-            });
-        });
+        this.footerStatus = new EditDialogFooterStatusView(tray);
+        this.importsTracker = new CodeImportAnalysisTracker(requestCodeImports, code => this.loadTypings(code));
         this.importAnalysisPreSaveAction = new ImportAnalysisPreSaveAction(
-            this.importsTracker, () => this.codeReady ? this.editor.getValue() : undefined, footerStatus);
-        this.preSaveActionRunner = new EditDialogPreSaveActionRunner(tray, [this.importAnalysisPreSaveAction]);
+            this.importsTracker, () => this.codeReady ? this.editor.getValue() : undefined, this.footerStatus);
+    }
 
-        this.configureEditor(editor);
+    /** Registers the typings of the packages `code` imports; rejects when they could not be loaded, so the tracker reports these imports again. */
+    private loadTypings(code: string) {
+        return this.typingsRequests.send(() => requestModuleTypes(code)).then(
+            typings => {
+                moduleTypeLoader.register(typings);
+                this.footerStatus.clear(TYPINGS_FOOTER_STATUS);
+            }, error => {
+                console.warn("[TS] Loading the typings of the node's imports failed:", error);
+                this.footerStatus.show(TYPINGS_FOOTER_STATUS, `Could not load the typings of the imports (${requestFailureReason(error)}).`);
+                throw error;
+            });
+    }
+
+    /**
+     * Starts the dialog's work: waiting for it on Done, the editor's TypeScript configuration, import analysis and context inference.
+     * Set `node.dialogSession` first, so that saving or cancelling still closes a session whose `open()` threw.
+     * @param legacyToConvert The old fields of a node saved before its code became one module, else `undefined`.
+     */
+    open(legacyToConvert: Record<string, unknown> | undefined) {
+        this.codeReady = !legacyToConvert;
+        this.preSaveActionRunner = new EditDialogPreSaveActionRunner(this.tray, [this.importAnalysisPreSaveAction]);
+        this.configureEditor(this.editor);
         contextTypeStore.checkpoint();
         if (legacyToConvert) this.convertLegacyCode(legacyToConvert);
-        else this.analyseInBackground(editor.getValue());
+        else this.analyseInBackground(this.editor.getValue());
 
-        editor.getSession().on('change', () => {
+        this.editor.getSession().on('change', () => {
             this.scheduleContextInference();
             if (!this.codeReady) return;
             this.importAnalysisPreSaveAction.codeChanged();
-            this.importsTracker.schedule(editor.getValue());
+            this.importsTracker.schedule(this.editor.getValue());
         });
         this.scheduleContextInference();
     }
@@ -130,10 +165,11 @@ export class TypeScriptNodeEditDialogSession {
 
     private dispose() {
         this.contextInference.abort();
-        this.legacyConversionRequest.abort(SUPERSEDED_ABORT_STATUS);
+        this.legacyConversionRequests.abort();
+        this.typingsRequests.abort();
         this.stopWatchingExpandedEditor();
         this.importsTracker.dispose();
-        this.preSaveActionRunner.dispose();
+        this.preSaveActionRunner?.dispose();
         this.editor.destroy();
         delete this.node.dialogSession;
     }
@@ -152,23 +188,20 @@ export class TypeScriptNodeEditDialogSession {
     }
 
     private convertLegacyCode(legacy: Record<string, unknown>) {
-        this.legacyConversionRequest = requestLegacyConversion(legacy);
-        this.legacyConversionRequest.then(({ code }: { code: string }) => {
-            this.editor.setValue(code, -1);
-            this.codeReady = true;
-            this.analyseInBackground(code);
-        }, (error: JQuery.jqXHR) => {
-            if (error.statusText === SUPERSEDED_ABORT_STATUS) return;
-            const reason = requestFailureReason(error);
-            this.editor.setValue(`// Could not convert this node's code to a module: ${reason}\n// Saving keeps the old code.\n`, -1);
-            RED.notify(`typescript: could not convert the node's code to a module: ${reason}`, 'error');
-        });
+        this.legacyConversionRequests.send(() => requestLegacyConversion(legacy)).then(
+            ({ code }) => {
+                this.editor.setValue(code, -1);
+                this.codeReady = true;
+                this.analyseInBackground(code);
+            }, error => {
+                const reason = requestFailureReason(error);
+                this.editor.setValue(`// Could not convert this node's code to a module: ${reason}\n// Saving keeps the old code.\n`, -1);
+                RED.notify(`typescript: could not convert the node's code to a module: ${reason}`, 'error');
+            });
     }
 
     private analyseInBackground(code: string) {
-        this.importsTracker.analyse(code).catch(error => {
-            if (error?.statusText !== SUPERSEDED_ABORT_STATUS) console.warn("[TS] Reading the node's imports failed:", error);
-        });
+        this.importsTracker.analyse(code).catch(error => console.warn("[TS] Reading the node's imports failed:", error));
     }
 
     private scheduleContextInference() {

@@ -12,10 +12,10 @@ export class EditDialogFooterStatusView {
         this.element = $('<span class="ts-dialog-footer-status"></span>').hide().appendTo(tray.find('.red-ui-tray-footer'));
     }
 
-    show(source: EditDialogFooterStatusSource, message: string) {
+    show(source: EditDialogFooterStatusSource, message: string, tooltip = message) {
         this.source = source;
         this.element.empty().append($('<i class="fa fa-warning"></i>'), document.createTextNode(` ${message}`))
-            .attr('title', message).show();
+            .attr('title', tooltip).show();
     }
 
     /** Clears the status only if `source` put it there. */

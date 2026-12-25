@@ -9,6 +9,7 @@ let formFields: Record<string, unknown>;
 let notifications: string[];
 let quickInfoAnswers: ((value: unknown) => void)[];
 let editorCreationListener: ((editor: any) => void) | undefined;
+let extraLibs: Record<string, { content: string }>;
 
 /** Every jQuery method returns the same object, except `val`, which records what the session writes into the form. */
 function fakeJQuery(selector: string): any {
@@ -37,6 +38,7 @@ function fakeCodeEditor(initialText: string) {
         setValue(value: string) { text = value; for (const listener of changeListeners) listener(); },
         getModel: () => nodeCodeModel(() => text),
         getSession: () => ({ on: (_event: string, listener: () => void) => changeListeners.push(listener), getAnnotations: () => [] }),
+        focus() {}, resize() {},
         destroy() { editor.destroyed = true; },
     };
     return editor;
@@ -48,7 +50,7 @@ beforeEach(() => {
     notifications = [];
     quickInfoAnswers = [];
     editorCreationListener = undefined;
-    const extraLibs: Record<string, { content: string }> = {};
+    extraLibs = {};
     (globalThis as any).$ = Object.assign((selector: string) => fakeJQuery(String(selector)), {
         ajax: (options: any) => {
             const entry = { url: options.url, body: JSON.parse(options.data), answer: (_: unknown) => {}, aborted: false };
@@ -99,8 +101,9 @@ const requestsTo = (route: string) => requests.filter(request => request.url ===
 function openSession(code: string, legacyToConvert?: Record<string, unknown>) {
     const node: any = { id: 'n1', z: 'f1' };
     const editor = fakeCodeEditor(code);
-    const session = new TypeScriptNodeEditDialogSession(node, editor, fakeJQuery('tray'), legacyToConvert);
+    const session = new TypeScriptNodeEditDialogSession(node, editor, fakeJQuery('tray'));
     node.dialogSession = session;
+    session.open(legacyToConvert);
     return { node, editor, session };
 }
 
@@ -128,6 +131,32 @@ it('aborts the import analysis and the legacy conversion when the dialog is canc
     await settle();
     assert.equal(converting.editor.getValue(), '// Converting...');
     assert.deepEqual(notifications, []);
+});
+
+it('aborts the typings request when the dialog closes, and ignores typings that arrived just before', async () => {
+    const typings = { files: [{ path: 'node_modules/@types/x/index.d.ts', content: 'export {};' }], builtinModules: [], imports: { runtime: ['x'], all: ['x'] }, untyped: [] };
+    const closing = openSession('import "x";');
+    requestsTo('module-imports')[0].answer({ runtime: ['x'], all: ['x'] });
+    await settle();
+    closing.session.cancel();
+    assert.equal(requestsTo('module-types')[0].aborted, true);
+
+    const answered = openSession('import "x";');
+    requestsTo('module-imports')[1].answer({ runtime: ['x'], all: ['x'] });
+    await settle();
+    requestsTo('module-types')[1].answer(typings);
+    answered.session.cancel();
+    await settle();
+    assert.deepEqual(Object.keys(extraLibs).filter(path => path.includes('@types/x')), []);
+});
+
+it('ignores a legacy conversion that arrived just before the dialog closed', async () => {
+    const { editor, session } = openSession('// Converting...', { func: 'return msg;' });
+    requestsTo('convert')[0].answer({ code: 'export function onMessage(msg) { return msg; }' });
+    session.cancel();
+    await settle();
+    assert.equal(editor.getValue(), '// Converting...');
+    assert.deepEqual(requestsTo('module-imports'), []);
 });
 
 it('does not apply context types inferred after the dialog closed', async t => {

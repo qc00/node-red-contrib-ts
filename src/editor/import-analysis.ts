@@ -1,6 +1,6 @@
 import type { NodeCodeImports } from '../module-types';
 import type { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveAction } from './edit-dialog';
-import { NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS, requestFailureReason } from './admin-requests';
+import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 
 export const IMPORT_ANALYSIS_DELAY_MS = 1500;
 
@@ -10,48 +10,38 @@ export const IMPORT_ANALYSIS_DELAY_MS = 1500;
  */
 export class CodeImportAnalysisTracker {
     private latestAnswer: { code: string; imports: NodeCodeImports } | undefined;
-    private pending: { code: string; request: JQuery.jqXHR<NodeCodeImports>; answer: Promise<NodeCodeImports> } | undefined;
-    private latestRequest: JQuery.jqXHR<NodeCodeImports> = NOTHING_TO_ABORT;
+    private readonly requests = new LatestAdminRequestSender();
+    private pending: { code: string; answer: Promise<NodeCodeImports> } | undefined;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private previousImportSetKey: string | undefined;
 
     constructor(
-        /** Aborts `supersededRequest` with `SUPERSEDED_ABORT_STATUS`, as `requestCodeImports` does. */
-        private readonly request: (code: string, supersededRequest: JQuery.jqXHR) => JQuery.jqXHR<NodeCodeImports>,
-        /** Called when the set of imported specifiers differs from the previous answer's. */
-        private readonly onImportsChanged: (imports: NodeCodeImports, code: string) => void,
+        private readonly request: (code: string) => JQuery.jqXHR<NodeCodeImports>,
+        /** Called when the set of imported specifiers differs from the previous answer's; when the returned Promise rejects, the next answer reports the set again. */
+        private readonly onImportsChanged: (code: string) => Promise<void>,
         private readonly delayMs = IMPORT_ANALYSIS_DELAY_MS,
     ) {}
 
     schedule(code: string) {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
-            this.analyse(code).catch(error => {
-                if (error?.statusText !== SUPERSEDED_ABORT_STATUS) console.warn("[TS] Reading the node's imports failed:", error);
-            });
+            this.analyse(code).catch(error => console.warn("[TS] Reading the node's imports failed:", error));
         }, this.delayMs);
     }
 
-    /** Asks now, unless the answer for this text is known or already on its way; rejects with `SUPERSEDED_ABORT_STATUS` when a later request replaces it. */
+    /** Asks now, unless the answer for this text is known or already on its way; never settles when a later request replaces it. */
     analyse(code: string): Promise<NodeCodeImports> {
         clearTimeout(this.timer);
         const known = this.importsOf(code);
         if (known) return Promise.resolve(known);
         if (this.pending?.code === code) return this.pending.answer;
-        this.latestRequest = this.request(code, this.latestRequest);
-        const answer = this.acceptAnswer(code, this.latestRequest);
-        this.pending = { code, request: this.latestRequest, answer };
+        const answer = this.requests.send(() => this.request(code))
+            .then(imports => {
+                this.accept(code, imports);
+                return imports;
+            }).finally(() => { this.pending = undefined; });
+        this.pending = { code, answer };
         return answer;
-    }
-
-    private async acceptAnswer(code: string, request: JQuery.jqXHR<NodeCodeImports>): Promise<NodeCodeImports> {
-        try {
-            const imports = await request;
-            if (this.latestRequest === request) this.accept(code, imports);
-            return imports;
-        } finally {
-            if (this.pending?.request === request) this.pending = undefined;
-        }
     }
 
     importsOf(code: string): NodeCodeImports | undefined {
@@ -60,8 +50,8 @@ export class CodeImportAnalysisTracker {
 
     dispose() {
         clearTimeout(this.timer);
-        this.latestRequest.abort(SUPERSEDED_ABORT_STATUS);
-        this.latestRequest = NOTHING_TO_ABORT;
+        this.requests.abort();
+        this.pending = undefined;
     }
 
     private accept(code: string, imports: NodeCodeImports) {
@@ -69,7 +59,9 @@ export class CodeImportAnalysisTracker {
         const importSetKey = JSON.stringify([...imports.all].sort());
         if (importSetKey === this.previousImportSetKey) return;
         this.previousImportSetKey = importSetKey;
-        this.onImportsChanged(imports, code);
+        this.onImportsChanged(code).catch(() => {
+            if (this.previousImportSetKey === importSetKey) this.previousImportSetKey = undefined;
+        });
     }
 }
 
@@ -79,6 +71,7 @@ const IMPORT_ANALYSIS_FOOTER_STATUS = 'import-analysis' as EditDialogFooterStatu
 export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
     readonly doneButtonTextOverride = 'Completing type check…';
     private codeSavedWithoutImports: string | undefined;
+    private endWaitForAnalysis: (() => void) | undefined;
 
     constructor(
         private readonly tracker: CodeImportAnalysisTracker,
@@ -90,13 +83,17 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
     startWorkBeforeSave(): Promise<void> | undefined {
         const code = this.codeToSave();
         if (code === undefined || code === this.codeSavedWithoutImports || this.tracker.importsOf(code)) return undefined;
-        return this.tracker.analyse(code).then(() => this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS), error => {
-            // A newer analysis replaced this one; the runner asks again and gets that one.
-            if (error?.statusText === SUPERSEDED_ABORT_STATUS) return;
+        const analysed = this.tracker.analyse(code).then(() => {
+            this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS);
+        }, error => {
+            if (this.codeToSave() !== code) return;
             this.codeSavedWithoutImports = code;
-            this.footerStatus.show(IMPORT_ANALYSIS_FOOTER_STATUS, `Click Done again to save anyway: the type check could not complete (${requestFailureReason(error)}).`);
+            this.footerStatus.show(IMPORT_ANALYSIS_FOOTER_STATUS, 'Type check error. Click Done to force save', requestFailureReason(error));
             throw error;
         });
+        // An edit ends the wait, so the runner asks again for the new text.
+        const edited = new Promise<void>(resolve => { this.endWaitForAnalysis = resolve; });
+        return Promise.race([analysed, edited]);
     }
 
     /** The user chose to save although the imports of this text could not be read. */
@@ -106,6 +103,8 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
 
     /** An edit makes an earlier failure irrelevant. */
     codeChanged() {
+        this.codeSavedWithoutImports = undefined;
         this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS);
+        this.endWaitForAnalysis?.();
     }
 }

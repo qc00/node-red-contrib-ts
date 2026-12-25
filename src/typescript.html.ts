@@ -264,8 +264,9 @@ RED.nodes.registerType("typescript", {
         }));
         editor.__stateId = this.id + "/editor";
         const tray = $("#node-input-code-editor").closest(".red-ui-tray");
-        const session = new TypeScriptNodeEditDialogSession(this, editor, tray, existingCode ? undefined : legacy);
+        const session = new TypeScriptNodeEditDialogSession(this, editor, tray);
         this.dialogSession = session;
+        session.open(existingCode ? undefined : legacy);
 
         RED.library.create({
             url: "functions", // where to get the data from

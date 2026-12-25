@@ -48,7 +48,7 @@
     "clean": "rm -rf dist"
   },
   "node-red": {
-    "version": ">=2.0.0",
+    "version": ">=4.0.0",
     "examples": "examples",
     "nodes": {
       "typescript": "dist/typescript.js"

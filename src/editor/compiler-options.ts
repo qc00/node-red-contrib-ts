@@ -1,5 +1,5 @@
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, describeMissingMonacoTypeScriptApi } from './monaco';
-import { NOTHING_TO_ABORT as INITIALLY_NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS as SUPERSEDED_ABORT_STATUS, postJson } from './admin-requests';
+import { LatestAdminRequestSender, postJson } from './admin-requests';
 
 
 export interface CompilerOptionsResponse {
@@ -11,15 +11,13 @@ export interface CompilerOptionsResponse {
 }
 
 /** Asks the runtime to parse tsconfig text, so the editor and the deploy-time check interpret it identically. */
-export function requestCompilerOptions(tsconfigText: string | undefined, supersededRequest?: JQuery.jqXHR): JQuery.jqXHR<CompilerOptionsResponse> {
-    return postJson<CompilerOptionsResponse>('typescript-node/compiler-options', { tsconfig: tsconfigText || '' }, supersededRequest);
+export function requestCompilerOptions(tsconfigText: string | undefined): JQuery.jqXHR<CompilerOptionsResponse> {
+    return postJson<CompilerOptionsResponse>('typescript-node/compiler-options', { tsconfig: tsconfigText || '' });
 }
 
-let latestMonacoCompilerOptionsRequest: JQuery.jqXHR<CompilerOptionsResponse> = INITIALLY_NOTHING_TO_ABORT;
+const monacoCompilerOptionsRequests = new LatestAdminRequestSender();
 
-export async function applyCompilerOptionsToMonaco(tsconfigText: string | undefined) {
-    latestMonacoCompilerOptionsRequest = requestCompilerOptions(tsconfigText, latestMonacoCompilerOptionsRequest);
-    const response = await latestMonacoCompilerOptionsRequest;
+function applyCompilerOptionsToMonaco(response: CompilerOptionsResponse) {
     // Type roots are directories on the runtime's disk; the editor gets Node's types from Node-RED instead.
     const { types, typeRoots, ...options } = response.options;
     // `allowNonTsExtensions` is Monaco's own default; without it the worker rejects models whose URI has no .ts extension.
@@ -41,10 +39,9 @@ export function applyNodeCompilerOptions() {
         console.warn(`[TS] No type checking in the editor: ${describeMissingMonacoTypeScriptApi()}`);
         return;
     }
-    applyCompilerOptionsToMonaco(selectedTsconfigText()).catch(error => {
-        if (error?.statusText === SUPERSEDED_ABORT_STATUS) return;
-        console.warn("[TS] Failed to apply compiler options:", error);
-    });
+    monacoCompilerOptionsRequests.send(() => requestCompilerOptions(selectedTsconfigText()))
+        .then(applyCompilerOptionsToMonaco,
+        error => console.warn("[TS] Failed to apply compiler options:", error));
 }
 
 /** tsconfig files allow comments and trailing commas; Monaco's JSON checking is global, so the returned function puts it back. */
@@ -85,21 +82,18 @@ RED.nodes.registerType("typescript-config", {
         });
 
         let warningsTimer: any;
-        let latestWarningsRequest: JQuery.jqXHR<CompilerOptionsResponse> = INITIALLY_NOTHING_TO_ABORT;
-        node.stopWarnings = () => { clearTimeout(warningsTimer); latestWarningsRequest.abort(SUPERSEDED_ABORT_STATUS); };
+        const warningsRequests = new LatestAdminRequestSender();
+        node.stopWarnings = () => { clearTimeout(warningsTimer); warningsRequests.abort(); };
         const showWarnings = () => {
             if (!node.tsconfigEditor) return;
-            latestWarningsRequest = requestCompilerOptions(node.tsconfigEditor.getValue(), latestWarningsRequest);
-            latestWarningsRequest.then(response => {
+            warningsRequests.send(() => requestCompilerOptions(node.tsconfigEditor.getValue())).then(response => {
                 const list = $("#node-config-tsconfig-warnings").empty();
                 const problems = [...response.errors.map(error => `Error: ${error}`), ...response.warnings];
                 for (const problem of problems) {
                     $("<li/>").text(problem).appendTo(list);
                 }
                 list.toggle(problems.length > 0);
-            }).catch((error: JQuery.jqXHR) => {
-                if (error.statusText !== SUPERSEDED_ABORT_STATUS) console.warn("[TS] Failed to validate tsconfig:", error);
-            });
+            }, error => console.warn("[TS] Failed to validate tsconfig:", error));
         };
         node.tsconfigEditor.getSession().on("change", () => {
             clearTimeout(warningsTimer);

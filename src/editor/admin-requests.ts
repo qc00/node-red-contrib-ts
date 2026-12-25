@@ -1,16 +1,33 @@
-/** The initial value of a field holding the latest request, so it can always be aborted; it only has `abort`. */
-export const NOTHING_TO_ABORT = { abort() {} } as unknown as JQuery.jqXHR<never>;
-
-/** The status text of a request aborted because a newer one replaced it; jQuery puts it in the rejection's `statusText`. */
-export const SUPERSEDED_ABORT_STATUS = 'superseded';
+/** Posts JSON to one of this plugin's admin routes; jQuery would form-encode an object `data`. */
+export function postJson<T>(url: string, body: unknown): JQuery.jqXHR<T> {
+    return $.ajax({ url, type: 'POST', contentType: 'application/json', data: JSON.stringify(body) });
+}
 
 /**
- * Posts JSON to one of this plugin's admin routes; jQuery would form-encode an object `data`.
- * Aborts `supersededRequest` first, with `SUPERSEDED_ABORT_STATUS`.
+ * Sends admin requests of one kind, each superseding the one before: sending aborts the previous request.
+ * jQuery runs `then` callbacks later, so an answer can arrive just before its request is aborted; it is treated as superseded too.
  */
-export function postJson<T>(url: string, body: unknown, supersededRequest: JQuery.jqXHR = NOTHING_TO_ABORT): JQuery.jqXHR<T> {
-    supersededRequest.abort(SUPERSEDED_ABORT_STATUS);
-    return $.ajax({ url, type: 'POST', contentType: 'application/json', data: JSON.stringify(body) });
+export class LatestAdminRequestSender {
+    private latestRequest: JQuery.jqXHR | undefined;
+
+    /** Settles like the request, but never once it is superseded, so callers handle only the latest answer. */
+    async send<T>(startRequest: () => JQuery.jqXHR<T>): Promise<T> {
+        this.abort();
+        const request = this.latestRequest = startRequest();
+        try {
+            const answer = await request;
+            if (this.latestRequest === request) return answer;
+        } catch (error) {
+            if (this.latestRequest === request) throw error;
+        }
+        return new Promise(() => {});
+    }
+
+    /** Aborts the latest request; it counts as superseded. */
+    abort() {
+        this.latestRequest?.abort();
+        this.latestRequest = undefined;
+    }
 }
 
 /** The runtime's own error message for a failed admin request, else the HTTP status text. */

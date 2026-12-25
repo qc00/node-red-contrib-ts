@@ -1,5 +1,4 @@
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot, InferredContextSet, generateContextDeclarations, ContextScope } from '../context-types';
-import { NOTHING_TO_ABORT, SUPERSEDED_ABORT_STATUS } from './admin-requests';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 declare const RED: any;
@@ -10,13 +9,13 @@ type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[
 export class EditorContextTypeStore {
     private registry = new ContextTypeRegistry();
     private contextSetsEditedSinceRefresh: EditedContextSets = new Map();
-    private latestRefreshRequest: JQuery.jqXHR = NOTHING_TO_ABORT;
-    private checkpointed: { registry: ContextTypeRegistrySnapshot; contextSetsEditedSinceRefresh: EditedContextSets; refreshRequest: JQuery.jqXHR } | undefined;
+    private latestRefreshRequest: JQuery.jqXHR | undefined;
+    private checkpointed: { registry: ContextTypeRegistrySnapshot; contextSetsEditedSinceRefresh: EditedContextSets; refreshRequest: JQuery.jqXHR | undefined } | undefined;
     private snapshotReceivedDuringEdit: ContextTypeRegistrySnapshot | undefined;
 
     /** Replaces the registry with the server's, unless the server has since deployed other flows than the editor holds. */
     refresh() {
-        this.latestRefreshRequest.abort(SUPERSEDED_ABORT_STATUS);
+        this.latestRefreshRequest?.abort();
         this.contextSetsEditedSinceRefresh.clear();
         this.snapshotReceivedDuringEdit = undefined;
         this.latestRefreshRequest = $.getJSON('typescript-node/context-types').done((snapshot: ContextTypeRegistrySnapshot) => {
