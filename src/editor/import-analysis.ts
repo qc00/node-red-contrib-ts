@@ -1,5 +1,5 @@
 import type { NodeCodeImports } from '../module-types';
-import type { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveAction } from './edit-dialog';
+import type { EditDialogPreSaveAction } from './edit-dialog';
 import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 
 export const IMPORT_ANALYSIS_DELAY_MS = 1500;
@@ -65,8 +65,6 @@ export class CodeImportAnalysisTracker {
     }
 }
 
-const IMPORT_ANALYSIS_FOOTER_STATUS = 'import-analysis' as EditDialogFooterStatusSource;
-
 /** Saving waits until the imports of the code are known, so the node's `libs` match the saved code. */
 export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
     readonly doneButtonTextOverride = 'Completing type check…';
@@ -77,19 +75,15 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
         private readonly tracker: CodeImportAnalysisTracker,
         /** `undefined` while the dialog saves without reading imports. */
         private readonly codeToSave: () => string | undefined,
-        private readonly footerStatus: EditDialogFooterStatusView,
     ) {}
 
-    startWorkBeforeSave(): Promise<void> | undefined {
+    startWorkBeforeSave(): Promise<unknown> | undefined {
         const code = this.codeToSave();
         if (code === undefined || code === this.codeSavedWithoutImports || this.tracker.importsOf(code)) return undefined;
-        const analysed = this.tracker.analyse(code).then(() => {
-            this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS);
-        }, error => {
+        const analysed = this.tracker.analyse(code).catch(error => {
             if (this.codeToSave() !== code) return;
             this.codeSavedWithoutImports = code;
-            this.footerStatus.show(IMPORT_ANALYSIS_FOOTER_STATUS, 'Type check error. Click Done to force save', requestFailureReason(error));
-            throw error;
+            throw new Error(`Type check error: ${requestFailureReason(error)}`);
         });
         // An edit ends the wait, so the runner asks again for the new text.
         const edited = new Promise<void>(resolve => { this.endWaitForAnalysis = resolve; });
@@ -104,7 +98,6 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
     /** An edit makes an earlier failure irrelevant. */
     codeChanged() {
         this.codeSavedWithoutImports = undefined;
-        this.footerStatus.clear(IMPORT_ANALYSIS_FOOTER_STATUS);
         this.endWaitForAnalysis?.();
     }
 }

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { NodeCodeImports } from '../src/module-types';
-import type { EditDialogFooterStatusView } from '../src/editor/edit-dialog';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from '../src/editor/import-analysis';
 
 const importsOfText = (code: string): NodeCodeImports => ({ runtime: code.split(',').filter(Boolean), all: code.split(',').filter(Boolean) });
@@ -121,35 +120,30 @@ describe('CodeImportAnalysisTracker', () => {
     });
 });
 
-/** A pre-save action whose editor text and footer status the test reads and sets. */
+/** A pre-save action whose editor text the test sets. */
 function preSaveActionWith(request: ImportsRequest) {
     const editor = { text: 'a' };
-    const footer = { status: undefined as string | undefined, tooltip: undefined as string | undefined };
-    const footerStatus = { show: (_source: unknown, message: string, tooltip: string) => { footer.status = message; footer.tooltip = tooltip; }, clear: () => { footer.status = footer.tooltip = undefined; } } as unknown as EditDialogFooterStatusView;
-    const action = new ImportAnalysisPreSaveAction(trackerWith(request).tracker, () => editor.text, footerStatus);
+    const action = new ImportAnalysisPreSaveAction(trackerWith(request).tracker, () => editor.text);
     const edit = (text: string) => { editor.text = text; action.codeChanged(); };
-    return { action, editor, footer, edit };
+    return { action, edit };
 }
 
 describe('ImportAnalysisPreSaveAction', () => {
     it('lets the next Done save the text whose analysis failed', async () => {
-        const { action, footer } = preSaveActionWith((() => abortableRequest((_resolve, reject) => reject(new Error('compiler stopped')))) as ImportsRequest);
-        await assert.rejects(action.startWorkBeforeSave()!, /compiler stopped/);
-        assert.equal(footer.status, 'Type check error. Click Done to force save');
-        assert.match(footer.tooltip!, /compiler stopped/);
+        const { action } = preSaveActionWith((() => abortableRequest((_resolve, reject) => reject(new Error('compiler stopped')))) as ImportsRequest);
+        await assert.rejects(action.startWorkBeforeSave()!, /^Error: Type check error: .*compiler stopped/);
         assert.equal(action.startWorkBeforeSave(), undefined);
         assert.equal(action.savesWithoutImports('a'), true);
     });
 
     it('withdraws the permission to save without imports once the text is edited, even back to the same text', async () => {
         const { requests, request } = controlledRequests();
-        const { action, footer, edit } = preSaveActionWith(request);
+        const { action, edit } = preSaveActionWith(request);
         const firstDone = action.startWorkBeforeSave()!;
         requests[0].fail(new Error('compiler stopped'));
         await assert.rejects(firstDone, /compiler stopped/);
         edit('a,b');
         edit('a');
-        assert.equal(footer.status, undefined);
         assert.equal(action.savesWithoutImports('a'), false);
         const secondDone = action.startWorkBeforeSave();
         assert.notEqual(secondDone, undefined);
@@ -172,12 +166,11 @@ describe('ImportAnalysisPreSaveAction', () => {
 
     it('grants nothing when the analysis fails after the text has changed', async () => {
         const { requests, request } = controlledRequests();
-        const { action, footer, edit } = preSaveActionWith(request);
+        const { action, edit } = preSaveActionWith(request);
         const done = action.startWorkBeforeSave()!;
         edit('a,b');
         requests[0].fail(new Error('compiler stopped'));
         await done;
-        assert.equal(footer.status, undefined);
         assert.equal(action.savesWithoutImports('a'), false);
     });
 });

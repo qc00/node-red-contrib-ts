@@ -1,7 +1,7 @@
 import type { NodeCodeImports } from '../module-types';
 import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 import { applyContextDeclarations, contextTypeStore, inferContextSetsInEditor } from './context-types';
-import { EditDialogFooterStatusSource, EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './edit-dialog';
+import { EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './edit-dialog';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './import-analysis';
 import { moduleTypeLoader, requestCodeImports, requestLegacyConversion, requestModuleTypes } from './module-types';
 import { configMonaco } from './setup';
@@ -9,7 +9,6 @@ import { configMonaco } from './setup';
 declare const RED: any;
 declare const window: any;
 
-const TYPINGS_FOOTER_STATUS = 'typings' as EditDialogFooterStatusSource;
 // Each call site costs a round trip to the TypeScript worker and a changed declaration
 // re-validates every open model, so inference waits for a pause in typing.
 const CONTEXT_INFERENCE_DELAY_MS = 800;
@@ -62,7 +61,7 @@ export class TypeScriptNodeEditDialogSession {
         this.footerStatus = new EditDialogFooterStatusView(tray);
         this.importsTracker = new CodeImportAnalysisTracker(requestCodeImports, code => this.loadTypings(code));
         this.importAnalysisPreSaveAction = new ImportAnalysisPreSaveAction(
-            this.importsTracker, () => this.codeReady ? this.editor.getValue() : undefined, this.footerStatus);
+            this.importsTracker, () => this.codeReady ? this.editor.getValue() : undefined);
     }
 
     /** Registers the typings of the packages `code` imports; rejects when they could not be loaded, so the tracker reports these imports again. */
@@ -70,10 +69,10 @@ export class TypeScriptNodeEditDialogSession {
         return this.typingsRequests.send(() => requestModuleTypes(code)).then(
             typings => {
                 moduleTypeLoader.register(typings);
-                this.footerStatus.clear(TYPINGS_FOOTER_STATUS);
+                this.footerStatus.clear();
             }, error => {
                 console.warn("[TS] Loading the typings of the node's imports failed:", error);
-                this.footerStatus.show(TYPINGS_FOOTER_STATUS, `Could not load the typings of the imports (${requestFailureReason(error)}).`);
+                this.footerStatus.show(`Could not load the typings of the imports (${requestFailureReason(error)}).`);
                 throw error;
             });
     }
@@ -95,6 +94,7 @@ export class TypeScriptNodeEditDialogSession {
             this.scheduleContextInference();
             if (!this.codeReady) return;
             this.importAnalysisPreSaveAction.codeChanged();
+            this.preSaveActionRunner?.withdrawForceSave();
             this.importsTracker.schedule(this.editor.getValue());
         });
         this.scheduleContextInference();

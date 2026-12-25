@@ -1,37 +1,32 @@
-declare const editDialogFooterStatusSourceBrand: unique symbol;
-
-/** Identifies who showed a footer status; each user of the view defines its own constant. */
-export type EditDialogFooterStatusSource = string & { readonly [editDialogFooterStatusSourceBrand]: true };
-
 /** A one-line warning in the free space of an edit dialog's footer; it goes with the dialog's tray. */
 export class EditDialogFooterStatusView {
     private readonly element: any;
-    private source: EditDialogFooterStatusSource | undefined;
 
     constructor(tray: any) {
         this.element = $('<span class="ts-dialog-footer-status"></span>').hide().appendTo(tray.find('.red-ui-tray-footer'));
     }
 
-    show(source: EditDialogFooterStatusSource, message: string, tooltip = message) {
-        this.source = source;
+    show(message: string) {
         this.element.empty().append($('<i class="fa fa-warning"></i>'), document.createTextNode(` ${message}`))
-            .attr('title', tooltip).show();
+            .attr('title', message).show();
     }
 
-    /** Clears the status only if `source` put it there. */
-    clear(source: EditDialogFooterStatusSource) {
-        if (this.source !== source) return;
-        this.source = undefined;
+    clear() {
         this.element.hide().empty().removeAttr('title');
     }
 }
+
+const FORCE_SAVE_BUTTON_TEXT = 'Done (force)';
 
 /** Work an edit dialog finishes before Node-RED saves it. */
 export interface EditDialogPreSaveAction {
     /** Done's text while the save waits for this action, e.g. "Completing type check…". */
     readonly doneButtonTextOverride: string;
-    /** Called on each Done click: the work the save must wait for, or `undefined` when there is none. Rejecting keeps the dialog open. */
-    startWorkBeforeSave(): Promise<void> | undefined;
+    /**
+     * Called on each Done click: the work the save must wait for, or `undefined` when there is none.
+     * Rejecting keeps the dialog open and offers a forced save, with the error's message as Done's tooltip; the action must then let the next click through.
+     */
+    startWorkBeforeSave(): Promise<unknown> | undefined;
 }
 
 /**
@@ -41,6 +36,7 @@ export interface EditDialogPreSaveAction {
  */
 export class EditDialogPreSaveActionRunner {
     private readonly doneButton: any;
+    private readonly doneButtonText: string;
     private readonly trayElement: HTMLElement;
     private addedDisabledClass = false;
     private runningActions = false;
@@ -49,6 +45,7 @@ export class EditDialogPreSaveActionRunner {
 
     constructor(tray: any, private readonly actions: EditDialogPreSaveAction[]) {
         this.doneButton = tray.find('#node-dialog-ok');
+        this.doneButtonText = this.doneButton.text();
         this.trayElement = tray[0];
         this.trayElement.addEventListener('click', this.onTrayClickCapture, true);
         window.addEventListener('keydown', this.onKeyDownCapture, true);
@@ -60,6 +57,11 @@ export class EditDialogPreSaveActionRunner {
         this.trayElement.removeEventListener('click', this.onTrayClickCapture, true);
         window.removeEventListener('keydown', this.onKeyDownCapture, true);
         this.doneButton.off('click', this.onDoneClick);
+    }
+
+    /** Shows Done as usual again, once what made an action fail no longer applies. */
+    withdrawForceSave() {
+        if (!this.runningActions) this.restoreDoneButton();
     }
 
     private readonly onTrayClickCapture = (event: MouseEvent) => {
@@ -79,7 +81,7 @@ export class EditDialogPreSaveActionRunner {
 
     private async runActionsThenSave() {
         this.runningActions = true;
-        const doneButtonText = this.doneButton.text();
+        this.restoreDoneButton();
         try {
             for (let work = this.nextWork(); work; work = this.nextWork()) {
                 this.doneButton.text(work.action.doneButtonTextOverride);
@@ -89,14 +91,15 @@ export class EditDialogPreSaveActionRunner {
         } catch (error) {
             if (this.disposed) return;
             console.warn('[TS] A pre-save action failed:', error);
-            this.stopRunningActions(doneButtonText);
+            this.stopRunningActions();
+            this.doneButton.text(FORCE_SAVE_BUTTON_TEXT).attr('title', error instanceof Error ? error.message : String(error));
             return;
         }
-        this.stopRunningActions(doneButtonText);
+        this.stopRunningActions();
         this.completeSave();
     }
 
-    private nextWork(): { action: EditDialogPreSaveAction; promise: Promise<void> } | undefined {
+    private nextWork(): { action: EditDialogPreSaveAction; promise: Promise<unknown> } | undefined {
         for (const action of this.actions) {
             const promise = action.startWorkBeforeSave();
             if (promise) return { action, promise };
@@ -104,10 +107,14 @@ export class EditDialogPreSaveActionRunner {
         return undefined;
     }
 
-    private stopRunningActions(doneButtonText: string) {
+    private stopRunningActions() {
         this.runningActions = false;
-        this.doneButton.text(doneButtonText);
+        this.restoreDoneButton();
         this.removeDisabledClass();
+    }
+
+    private restoreDoneButton() {
+        this.doneButton.text(this.doneButtonText).removeAttr('title');
     }
 
     private completeSave() {
