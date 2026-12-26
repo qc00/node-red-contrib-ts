@@ -3,8 +3,7 @@ import type { ResolvedCompilerOptions } from './compiler-options';
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot } from './context-types';
 
 export interface TypeCheckNodeRegistration {
-    /** A promise while the node's code is still being converted from the four-section form. */
-    definition: NodeSourceDefinition | Promise<NodeSourceDefinition>;
+    definition: NodeSourceDefinition;
     compilerOptions: Promise<ResolvedCompilerOptions>;
     log(message: string): void;
     warn(message: string): void;
@@ -71,9 +70,9 @@ export class DeployTypeCheckCoordinator {
         const targets: TypeCheckTarget[] = [];
         for (const [instanceId, registration] of batch) {
             try {
-                targets.push({ instanceId, definition: await registration.definition, compilerOptions: await registration.compilerOptions });
+                targets.push({ instanceId, definition: registration.definition, compilerOptions: await registration.compilerOptions });
             } catch {
-                // The node reports its own conversion or tsconfig failure and has nothing to check.
+                // The node reports its own tsconfig failure and has nothing to check.
             }
         }
 

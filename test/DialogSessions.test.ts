@@ -98,12 +98,12 @@ afterEach(() => {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const requestsTo = (route: string) => requests.filter(request => request.url === `typescript-node/${route}`);
 
-function openSession(code: string, legacyToConvert?: Record<string, unknown>) {
+function openSession(code: string) {
     const node: any = { id: 'n1', z: 'f1' };
     const editor = fakeCodeEditor(code);
     const session = new TypeScriptNodeEditDialogSession(node, editor, fakeJQuery('tray'));
     node.dialogSession = session;
-    session.open(legacyToConvert);
+    session.open();
     return { node, editor, session };
 }
 
@@ -112,24 +112,19 @@ it('saves the code with the libs of its runtime imports and closes the session',
     requestsTo('module-imports')[0].answer({ runtime: ['os'], all: ['os'] });
     await settle();
     session.save();
-    assert.deepEqual(node.libs, [{ var: '', module: 'os' }]);
+    assert.deepEqual(node.libs, ['os']);
     assert.equal(formFields['#node-input-code'], 'import * as os from "os";');
-    assert.equal(formFields['#node-input-func'], '');
     assert.deepEqual(notifications, []);
     assert.equal(editor.destroyed, true);
     assert.equal(node.dialogSession, undefined);
 });
 
-it('aborts the import analysis and the legacy conversion when the dialog is cancelled', async () => {
+it('aborts the import analysis when the dialog is cancelled', async () => {
     const analysing = openSession('import * as os from "os";');
     analysing.session.cancel();
     assert.equal(requestsTo('module-imports')[0].aborted, true);
 
-    const converting = openSession('// Converting...', { func: 'return msg;' });
-    converting.session.cancel();
-    assert.equal(requestsTo('convert')[0].aborted, true);
     await settle();
-    assert.equal(converting.editor.getValue(), '// Converting...');
     assert.deepEqual(notifications, []);
 });
 
@@ -148,15 +143,6 @@ it('aborts the typings request when the dialog closes, and ignores typings that 
     answered.session.cancel();
     await settle();
     assert.deepEqual(Object.keys(extraLibs).filter(path => path.includes('@types/x')), []);
-});
-
-it('ignores a legacy conversion that arrived just before the dialog closed', async () => {
-    const { editor, session } = openSession('// Converting...', { func: 'return msg;' });
-    requestsTo('convert')[0].answer({ code: 'export function onMessage(msg) { return msg; }' });
-    session.cancel();
-    await settle();
-    assert.equal(editor.getValue(), '// Converting...');
-    assert.deepEqual(requestsTo('module-imports'), []);
 });
 
 it('does not apply context types inferred after the dialog closed', async t => {

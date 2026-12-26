@@ -1,15 +1,8 @@
-# Node-RED TypeScript Node
+# Node-RED function node using TypeScript modules
 
 Automatically compiles TypeScript and execute them like stock function nodes but with enhanced type checking.
 
-## Installation
-
-Install via Node-RED palette manager by searching for `node-red-contrib-ts`
-
-Or via npm:
-```bash
-npm install node-red-contrib-ts
-```
+This can co-exist with the original `node-red-contrib-ts`.
 
 ## Enhancements over Function Nodes
 
@@ -97,14 +90,6 @@ export async function onMessage(msg: UserQuery, node: NodeRedFunctionNode): Prom
 }
 ```
 
-### Nodes from earlier versions
-
-A node saved with the earlier On Start / On Message / On Stop, Type Declarations and Modules tabs is converted to a module when its edit dialog opens, and its old fields are replaced once it is saved.
-Until then it is converted the same way each time it starts, so it keeps running unchanged.
-Each old tab becomes the indented body of its handler, and empty tabs are left out; lines inside multi-line strings keep their text.
-Each module becomes a default import when it has a default export, and a namespace import otherwise, which gives the value the old Modules tab injected.
-A type written as `y.SomeType` for a module that became a default import has to be imported by name instead.
-
 ### Type Checking
 
 Code is checked in the editor as you type and again on the server after every deploy.
@@ -142,7 +127,7 @@ In the editor, the types of an imported package appear once it is installed on t
 #### Typed context
 
 The type of every value stored with `context.set`, `flow.set` or `global.set` under a literal key is tracked,
-across all typescript nodes, and `get` returns it:
+across all `typescript-m` nodes, and `get` returns it:
 
 ```typescript
 // node A
@@ -164,7 +149,7 @@ The editor shows the types of the last deploy and updates them for the node bein
 
 #### The TypeScript compiler
 
-The node uses TypeScript 7 native `tsc`, which runs as a separate process that starts when it is first needed and is shared by all `typescript` nodes.
+The node uses TypeScript 7 native `tsc`, which runs as a separate process that starts when it is first needed and is shared by all `typescript-m` nodes.
 The type check is async.
 
 A `typescript-config` node controls the process behaviour.

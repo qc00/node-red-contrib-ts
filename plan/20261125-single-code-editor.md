@@ -37,7 +37,7 @@ Numbering: `§` sections, `¶` items, gaps left for insertion; continues the num
 ## §320 The node's code
 
 - ¶10 🤖 One Monaco editor ("Code" tab) next to the Setup tab; the On Start, On Message, On Stop and Type Declarations tabs and the Modules list go.
-  New node property `code`; `func`, `initialize`, `finalize`, `declare` remain only for conversion (§360).
+  New node property `code`.
 - ¶20 🤖 Template for a new node:
   ```ts
   export async function onStart() {
@@ -86,18 +86,18 @@ Numbering: `§` sections, `¶` items, gaps left for insertion; continues the num
   `get<const K extends readonly string[]>(keys: K): { -readonly [I in keyof K]: (K[I] extends keyof M ? M[K[I]] : any) | undefined };`
   An explicit type argument (`flow.get<Metric<number>>([...])`) fails its constraint and keeps today's `(T | undefined)[]`; a non-literal `string[]` keeps `any[]`; the callback form is unchanged.
 - ¶80 🤖 Handler snippets: typing `onStart`, `onMessage` or `onStop` completes the whole `export async function` with its signature; a new node's code starts with a comment saying so, and `onMessage` returning `msg`.
-  The signatures are defined once (`NODE_RED_HANDLER_SIGNATURES`) for the snippets and the conversion.
+  The signatures are defined once (`NODE_RED_HANDLER_SIGNATURES`) for the snippets and the starter code.
 - ¶90 🤖 Monaco's worker reads `.mts` and `.d.mts` as JavaScript when `allowJs` is set (its `getScriptKind` only knows `.ts`/`.tsx`/`.js`/`.jsx`), giving TS8006/TS8010; the editor forces `allowJs: false`.
 
 ## §360 Converting existing nodes
 
-- ¶10 🤖 New route `POST /typescript-node/convert` with the old fields; the edit dialog calls it when it opens a node that has no `code`, shows the result in the Code tab, and the node keeps its old fields until saved (cancel leaves it untouched).
+- ¶10 🤖 No longer in the code; see §920 in `20261225-module-node-type.md`.
+  This section records how the converter in the tag `legacy-node-conversion` builds its result.
 - ¶20 🤖 Result, built on the server:
   - one import per `libs` entry, chosen with TypeScript 7's checker so the value is what `default || module` gives today: `import x from "m"` when the module has a `default` export (this includes every CommonJS package), otherwise `import * as x from "m"`;
   - the Type Declarations text;
   - `On Start`, `On Message`, `On Stop` as the bodies of `onStart`, `onMessage(msg: NodeMessage, node: NodeRedFunctionNode)` and `onStop`, indented except for lines inside string and template literals (found with TypeScript 7's AST); empty sections give no handler.
 - ¶30 🤖 A converted node behaves as before at run time; what can need a manual touch is type-only use of a lib's namespace (`x.SomeType`) when `x` became a default import.
-- ¶40 🤖 Deployed nodes that have never been opened since the upgrade: see §390 ¶20.
 
 ## §370 Removed
 
@@ -107,5 +107,4 @@ Numbering: `§` sections, `¶` items, gaps left for insertion; continues the num
 
 - ¶10 👤 (typings for imports of undeployed code, §350 ¶10) "Any imported package (Recommended)"
 - ¶15 🤖 Access still requires the `typescript.read` permission and stays inside `<userDir>/node_modules`.
-- ¶20 👤 (deployed four-tab nodes not yet opened, §360 ¶40) "Convert at start (Recommended)"
-- ¶25 🤖 The runtime converts a node without `code` through the same server-side conversion before transpiling; the four-section execution path is removed.
+- ¶20 🤖 Existing nodes are not converted: see §920 in `20261225-module-node-type.md`.

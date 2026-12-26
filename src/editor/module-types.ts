@@ -7,11 +7,6 @@ const UNTYPED_MODULE_LIB_PREFIX = 'file:///node-red-ts-libs/untyped/';
 const BUILTIN_REFERENCE_PATTERN = /(?:from\s+|import\(\s*)["'](?:node:)?([a-z_/]+)["']/g;
 const MAX_BUILTIN_DECLARATION_FILES = 60;
 
-/** Asks the runtime to turn a node's old Modules, Type Declarations and On Start/Message/Stop fields into one module. */
-export function requestLegacyConversion(legacy: Record<string, unknown>): JQuery.jqXHR<{ code: string }> {
-    return postJson<{ code: string }>('typescript-node/convert', legacy);
-}
-
 /** The module specifiers a node's code imports, read by the runtime's compiler. */
 export function requestCodeImports(code: string): JQuery.jqXHR<NodeCodeImports> {
     return postJson<NodeCodeImports>('typescript-node/module-imports', { code });

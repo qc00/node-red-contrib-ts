@@ -1,35 +1,11 @@
-import { NodeAPI, Node, NodeDef } from 'node-red';
+import { NodeAPI, Node } from 'node-red';
 import * as vm from 'vm';
 import { registerTypeScriptAdminRoutes } from './routes';
 import { DeployTypeCheckCoordinator } from './deploy-scheduler';
 import { Compiler, DEFAULT_IDLE_TIMEOUT_SECONDS, TranspiledNodeCode, transpileNodeCode } from './compiler-interface';
 import { ResolvedCompilerOptions, resolveCompilerOptions } from './compiler-options';
-import { convertLegacyNode } from './legacy-conversion';
-import { DeployTypeChecker, NodeSourceDefinition } from './type-checker';
-
-interface TypeScriptNodeDef extends NodeDef {
-    name: string;
-    /** The node's module; empty for a node saved before the code became one module. */
-    code?: string;
-    func?: string;
-    initialize?: string;
-    finalize?: string;
-    outputs: number;
-    timeout?: number;
-    useVm: boolean;
-    updated?: number;
-    libs?: Array<{var: string, module: string}>;
-    declare?: string;
-    tsconfig?: string;
-    _alias?: string;
-    _flow?: { subflowDef?: { id: string } };
-}
-
-interface TypeScriptConfigNodeDef extends NodeDef {
-    tsconfig?: string;
-    persistentService?: boolean;
-    idleTimeoutSeconds?: number | string;
-}
+import { DeployTypeChecker } from './type-checker';
+import { TYPESCRIPT_CONFIG_NODE_TYPE, TYPESCRIPT_NODE_TYPE, TypeScriptConfigNodeDef, TypeScriptNodeDef } from './node-definitions';
 
 interface TypeScriptConfigNode extends Node {
     /** Rejected when the tsconfig has errors: a node using it does not compile. */
@@ -179,7 +155,7 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
     const timeoutSeconds = Number(def.timeout) || Number((RED as any).settings?.globalFunctionTimeout) || 0;
     const timeout = timeoutSeconds > 0 ? Math.round(timeoutSeconds * 1000) : undefined;
 
-    const { output, imports } = await compileTypeScript(node, await node.code);
+    const { output, imports } = await compileTypeScript(node, def.code);
     const requireModule = await loadImports(imports, RED);
 
     const nodeContext = node.context();
@@ -278,7 +254,7 @@ async function newCompilation(node: TsNode, comp: Compilation, def: TypeScriptNo
         await comp.ini();
     }
     catch (error: any) {
-        node.error('Error in function initialize: ' + (error.stack || error.message))
+        node.error('Error in onStart: ' + (error.stack || error.message))
     }
 }
 
@@ -293,7 +269,7 @@ async function finalizeCompilation(node: TsNode, comp: Compilation | undefined) 
     try {
         await comp.fin();
     } catch (error: any) {
-        node.error('Error in function finalize: ' + (error?.stack || error?.message || error));
+        node.error('Error in onStop: ' + (error?.stack || error?.message || error));
     }
 }
 
@@ -332,8 +308,6 @@ interface TsNode extends Node {
     def: TypeScriptNodeDef;
     compilerOptions: Promise<ResolvedCompilerOptions>;
     compiler: Compiler;
-    /** The node's module, converted first if the node still has the four-section form. */
-    code: Promise<string>;
     _path: string;
     clearStatus: boolean;
 
@@ -377,7 +351,7 @@ export = (RED: NodeAPI) => {
         }, error => { throw new Error(`tsconfig could not be checked: ${error?.message || error}`); });
         this.compilerOptions.catch(error => this.error(error?.message || error));
     };
-    RED.nodes.registerType("typescript-config", TypeScriptConfigNode as any);
+    RED.nodes.registerType(TYPESCRIPT_CONFIG_NODE_TYPE, TypeScriptConfigNode as any);
 
     const TypeScriptNode = function(this: TsNode, def: TypeScriptNodeDef) {
         RED.nodes.createNode(this, def);
@@ -388,24 +362,8 @@ export = (RED: NodeAPI) => {
         this.compilerOptions = configNode?.compilerOptions ?? resolveTsconfig(undefined);
         this.compilerOptions.catch(() => {});
         this.compiler = compiler;
-        this.code = def.code
-            ? Promise.resolve(def.code)
-            : compiler.useWithRestart(c => convertLegacyNode(c, {
-                libs: def.libs,
-                declare: def.declare,
-                initialize: def.initialize,
-                func: def.func,
-                finalize: def.finalize,
-            }, userDir));
-        this.code.catch(error => this.error(`Could not convert the node's code to a module: ${error?.message || error}`));
-        const definition: Promise<NodeSourceDefinition> = this.code.then(code => ({
-            id: def._alias || def.id,
-            flowId: def._flow?.subflowDef?.id || def.z || '',
-            code,
-        }));
-        definition.catch(() => {});
         typeCheckService.register(this.id, {
-            definition,
+            definition: { id: def._alias || def.id, flowId: def._flow?.subflowDef?.id || def.z || '', code: def.code },
             compilerOptions: this.compilerOptions,
             log: message => this.log(message),
             warn: message => this.warn(message),
@@ -453,7 +411,7 @@ export = (RED: NodeAPI) => {
         });
     };
     
-    (RED.nodes.registerType as any)("typescript", TypeScriptNode, {
+    (RED.nodes.registerType as any)(TYPESCRIPT_NODE_TYPE, TypeScriptNode, {
         dynamicModuleList: "libs",
         settings: {
             functionExternalModules: {

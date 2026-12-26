@@ -1,5 +1,6 @@
 import { moduleTypeLoader } from './editor/module-types';
 import { NODE_RED_HANDLER_SIGNATURES } from './declarations';
+import { TYPESCRIPT_CONFIG_NODE_TYPE, TYPESCRIPT_NODE_TYPE } from './node-definitions';
 import { applyNodeCompilerOptions, registerCompilerConfigNode } from './editor/compiler-options';
 import { contextTypeStore } from './editor/context-types';
 import { TypeScriptNodeEditDialogSession } from './editor/dialog-sessions';
@@ -28,7 +29,7 @@ function tr(key: string, params?: Record<string, string | number>) {
 function getLabel(this: any) {
     if (this.name) return this.name;
 
-    let script = this.code || this.func || "";
+    let script = this.code || "";
     for (
         const [key, label] of Object.entries({
             "fetch(": "🌐 Fetch",
@@ -70,7 +71,7 @@ function getLabel(this: any) {
     }
     if (s) return s;
 
-    return "typescript";
+    return TYPESCRIPT_NODE_TYPE;
 }
 
 function configTsEditor(options: any) {
@@ -117,8 +118,6 @@ if (settingsAllowList || settingsDenyList) {
 installAllowList = RED.utils.parseModuleList(installAllowList);
 installDenyList = RED.utils.parseModuleList(installDenyList);
 
-const CONVERTING_TEXT = "// Converting this node's code to a module...\n";
-const LEGACY_FUNC_DEFAULT = "\nreturn msg;";
 const NEW_NODE_CODE = `// Type onStart, onMessage or onStop and pick the suggestion to add a handler with its signature.
 
 ${NODE_RED_HANDLER_SIGNATURES.onMessage} {
@@ -128,20 +127,18 @@ ${NODE_RED_HANDLER_SIGNATURES.onMessage} {
 
 registerCompilerConfigNode();
 
-RED.nodes.registerType("typescript", {
+RED.nodes.registerType(TYPESCRIPT_NODE_TYPE, {
     color: "#61adff",
     category: "function",
-    paletteLabel: "typescript",
+    paletteLabel: TYPESCRIPT_NODE_TYPE,
     defaults: {
         name: { value: "_DEFAULT_" },
-        code: { value: "" },
-        func: { value: LEGACY_FUNC_DEFAULT },
+        code: { value: NEW_NODE_CODE },
         outputs: { value: 1 },
         timeout: { value: RED.settings.functionTimeout || 0 },
         useVm: { value: false },
         updated: { value: 0 },
-        declare: { value: "" },
-        tsconfig: { value: "", type: "typescript-config", required: false },
+        tsconfig: { value: "", type: TYPESCRIPT_CONFIG_NODE_TYPE, required: false },
         noerr: {
             value: 0,
             required: true,
@@ -152,14 +149,12 @@ RED.nodes.registerType("typescript", {
                 return tr("function.error.invalid-js");
             },
         },
-        initialize: { value: "" },
-        finalize: { value: "" },
         libs: {
             value: [],
             validate: function (v: any, opt: any) {
-                for (const m of v || []) {
-                    if (!RED.utils.checkModuleAllowed(m.module, null, installAllowList, installDenyList)) {
-                        return tr("function.error.moduleNotAllowed", { module: m.module });
+                for (const module of v || []) {
+                    if (!RED.utils.checkModuleAllowed(module, null, installAllowList, installDenyList)) {
+                        return tr("function.error.moduleNotAllowed", { module });
                     }
                 }
                 return true;
@@ -246,18 +241,9 @@ RED.nodes.registerType("typescript", {
             },
         });
 
-        const legacy = {
-            libs: this.libs || [],
-            declare: $("#node-input-declare").val(),
-            initialize: $("#node-input-initialize").val(),
-            func: $("#node-input-func").val(),
-            finalize: $("#node-input-finalize").val(),
-        };
-        const isNewNode = !legacy.libs.length && !legacy.declare && !legacy.initialize && !legacy.finalize && legacy.func === LEGACY_FUNC_DEFAULT;
-        const existingCode: string = $("#node-input-code").val() as string || (isNewNode ? NEW_NODE_CODE : "");
         const editor = RED.editor.createEditor(configTsEditor({
             id: "node-input-code-editor",
-            value: existingCode || CONVERTING_TEXT,
+            value: $("#node-input-code").val(),
             stateId: this.id + "/editor",
             focus: true,
             extraLibs: [],
@@ -266,7 +252,7 @@ RED.nodes.registerType("typescript", {
         const tray = $("#node-input-code-editor").closest(".red-ui-tray");
         const session = new TypeScriptNodeEditDialogSession(this, editor, tray);
         this.dialogSession = session;
-        session.open(existingCode ? undefined : legacy);
+        session.open();
 
         RED.library.create({
             url: "functions", // where to get the data from

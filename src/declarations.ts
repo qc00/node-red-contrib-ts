@@ -126,7 +126,3 @@ export const NODE_RED_HANDLER_SIGNATURES = {
     onStop: 'export async function onStop()',
 } as const;
 
-export interface ModuleLib {
-    var: string;
-    module: string;
-}

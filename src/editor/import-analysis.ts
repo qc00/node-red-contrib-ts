@@ -73,13 +73,12 @@ export class ImportAnalysisPreSaveAction implements EditDialogPreSaveAction {
 
     constructor(
         private readonly tracker: CodeImportAnalysisTracker,
-        /** `undefined` while the dialog saves without reading imports. */
-        private readonly codeToSave: () => string | undefined,
+        private readonly codeToSave: () => string,
     ) {}
 
     startWorkBeforeSave(): Promise<unknown> | undefined {
         const code = this.codeToSave();
-        if (code === undefined || code === this.codeSavedWithoutImports || this.tracker.importsOf(code)) return undefined;
+        if (code === this.codeSavedWithoutImports || this.tracker.importsOf(code)) return undefined;
         const analysed = this.tracker.analyse(code).catch(error => {
             if (this.codeToSave() !== code) return;
             this.codeSavedWithoutImports = code;

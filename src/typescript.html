@@ -1,4 +1,4 @@
-<script type="text/html" data-template-name="typescript">
+<script type="text/html" data-template-name="typescript-m">
     <style>
         .func-tabs-row {
             margin-bottom: 0;
@@ -17,11 +17,6 @@
     <input type="hidden" id="node-input-code">
     <input type="hidden" id="node-input-noerr">
     <input type="hidden" id="node-input-updated">
-    <!-- The fields of the four-section form, kept until the node's converted code is saved. -->
-    <input type="hidden" id="node-input-func">
-    <input type="hidden" id="node-input-initialize">
-    <input type="hidden" id="node-input-finalize">
-    <input type="hidden" id="node-input-declare">
 
     <div class="form-row">
         <label for="node-input-name"><i class="fa fa-tag"></i> <span data-i18n="node-red:common.label.name"></span></label>
@@ -91,10 +86,10 @@
 </script>
 
 <script type="text/html" data-help-name="typescript-config">
-    <p>TypeScript compiler options for the <code>typescript</code> nodes that select this configuration.</p>
+    <p>TypeScript compiler options for the <code>typescript-m</code> nodes that select this configuration.</p>
     <p>Write it like a <code>tsconfig.json</code>; comments and trailing commas are allowed. Only <code>compilerOptions</code> is used, and options that control output files are ignored. Anything ignored is listed under the editor.</p>
     <p>The options apply to type checking in the editor and to the type check that runs after each deploy.</p>
-    <p>The TypeScript compiler runs as a separate process, so flows are not held up by compiling or checking. The process is shared by all <code>typescript</code> nodes:</p>
+    <p>The TypeScript compiler runs as a separate process, so flows are not held up by compiling or checking. The process is shared by all <code>typescript-m</code> nodes:</p>
     <ul>
         <li><b>Keep the TypeScript compiler running</b>: the process is never stopped. When unchecked it stops after the idle time, which frees its memory, and starts again when needed.</li>
         <li><b>Stop idle compiler after</b>: with several configurations the longest time applies; nodes without a configuration use 30 seconds.</li>

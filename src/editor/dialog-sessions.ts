@@ -1,9 +1,8 @@
-import type { NodeCodeImports } from '../module-types';
 import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 import { applyContextDeclarations, contextTypeStore, inferContextSetsInEditor } from './context-types';
 import { EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './edit-dialog';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './import-analysis';
-import { moduleTypeLoader, requestCodeImports, requestLegacyConversion, requestModuleTypes } from './module-types';
+import { moduleTypeLoader, requestCodeImports, requestModuleTypes } from './module-types';
 import { configMonaco } from './setup';
 
 declare const RED: any;
@@ -15,16 +14,11 @@ const CONTEXT_INFERENCE_DELAY_MS = 800;
 /** Where Node-RED's `RED.editor.editJavaScript` puts the expanded editor. */
 const EXPANDED_EDITOR_CONTAINER_SELECTOR = '#node-input-js';
 
-/** `libs` lists what Node-RED installs on deploy, so it follows the code's runtime imports. */
-function libsOf(imports: NodeCodeImports) {
-    return imports.runtime.map(module => ({ var: '', module }));
-}
-
 /** What the session uses of the typescript node whose dialog is open. */
 export interface TypeScriptNodeEditDialogNode {
     id: string;
     z?: string;
-    libs?: { var: string; module: string }[];
+    libs?: string[];
     noerr?: number;
     dialogSession?: TypeScriptNodeEditDialogSession;
 }
@@ -42,14 +36,11 @@ export interface NodeRedCodeEditor {
 
 /** Everything one open edit dialog of a typescript node owns; Node-RED's dialog callbacks delegate to it. */
 export class TypeScriptNodeEditDialogSession {
-    /** False until `open()`, and while the code of a node saved before its code became one module is being converted; saving then keeps the old fields. */
-    private codeReady = false;
     private readonly footerStatus: EditDialogFooterStatusView;
     private readonly importsTracker: CodeImportAnalysisTracker;
     private readonly importAnalysisPreSaveAction: ImportAnalysisPreSaveAction;
     private preSaveActionRunner: EditDialogPreSaveActionRunner | undefined;
     private contextInference = new AbortController();
-    private readonly legacyConversionRequests = new LatestAdminRequestSender();
     private readonly typingsRequests = new LatestAdminRequestSender();
     private expandedEditorSubscriptions: { dispose(): void }[] = [];
 
@@ -60,8 +51,7 @@ export class TypeScriptNodeEditDialogSession {
     ) {
         this.footerStatus = new EditDialogFooterStatusView(tray);
         this.importsTracker = new CodeImportAnalysisTracker(requestCodeImports, code => this.loadTypings(code));
-        this.importAnalysisPreSaveAction = new ImportAnalysisPreSaveAction(
-            this.importsTracker, () => this.codeReady ? this.editor.getValue() : undefined);
+        this.importAnalysisPreSaveAction = new ImportAnalysisPreSaveAction(this.importsTracker, () => this.editor.getValue());
     }
 
     /** Registers the typings of the packages `code` imports; rejects when they could not be loaded, so the tracker reports these imports again. */
@@ -80,19 +70,15 @@ export class TypeScriptNodeEditDialogSession {
     /**
      * Starts the dialog's work: waiting for it on Done, the editor's TypeScript configuration, import analysis and context inference.
      * Set `node.dialogSession` first, so that saving or cancelling still closes a session whose `open()` threw.
-     * @param legacyToConvert The old fields of a node saved before its code became one module, else `undefined`.
      */
-    open(legacyToConvert: Record<string, unknown> | undefined) {
-        this.codeReady = !legacyToConvert;
+    open() {
         this.preSaveActionRunner = new EditDialogPreSaveActionRunner(this.tray, [this.importAnalysisPreSaveAction]);
         this.configureEditor(this.editor);
         contextTypeStore.checkpoint();
-        if (legacyToConvert) this.convertLegacyCode(legacyToConvert);
-        else this.analyseInBackground(this.editor.getValue());
+        this.importsTracker.analyse(this.editor.getValue()).catch(error => console.warn("[TS] Reading the node's imports failed:", error));
 
         this.editor.getSession().on('change', () => {
             this.scheduleContextInference();
-            if (!this.codeReady) return;
             this.importAnalysisPreSaveAction.codeChanged();
             this.preSaveActionRunner?.withdrawForceSave();
             this.importsTracker.schedule(this.editor.getValue());
@@ -144,16 +130,13 @@ export class TypeScriptNodeEditDialogSession {
         $('#node-input-noerr').val(noerr);
         this.node.noerr = noerr;
 
-        if (this.codeReady) {
-            const code = this.editor.getValue();
-            $('#node-input-code').val(code);
-            for (const legacyField of ['func', 'initialize', 'finalize', 'declare']) $('#node-input-' + legacyField).val('');
-            const imports = this.importsTracker.importsOf(code);
-            if (imports) {
-                this.node.libs = libsOf(imports);
-            } else if (!this.importAnalysisPreSaveAction.savesWithoutImports(code)) {
-                RED.notify('typescript: the node was saved before its imports were read, so its modules list was not updated.', 'warning');
-            }
+        const code = this.editor.getValue();
+        $('#node-input-code').val(code);
+        const imports = this.importsTracker.importsOf(code);
+        if (imports) {
+            this.node.libs = imports.runtime;
+        } else if (!this.importAnalysisPreSaveAction.savesWithoutImports(code)) {
+            RED.notify('typescript: the node was saved before its imports were read, so its modules list was not updated.', 'warning');
         }
         this.dispose();
     }
@@ -165,7 +148,6 @@ export class TypeScriptNodeEditDialogSession {
 
     private dispose() {
         this.contextInference.abort();
-        this.legacyConversionRequests.abort();
         this.typingsRequests.abort();
         this.stopWatchingExpandedEditor();
         this.importsTracker.dispose();
@@ -185,23 +167,6 @@ export class TypeScriptNodeEditDialogSession {
         } catch (error) {
             console.error('[TS] Monaco configuration error:', error);
         }
-    }
-
-    private convertLegacyCode(legacy: Record<string, unknown>) {
-        this.legacyConversionRequests.send(() => requestLegacyConversion(legacy)).then(
-            ({ code }) => {
-                this.editor.setValue(code, -1);
-                this.codeReady = true;
-                this.analyseInBackground(code);
-            }, error => {
-                const reason = requestFailureReason(error);
-                this.editor.setValue(`// Could not convert this node's code to a module: ${reason}\n// Saving keeps the old code.\n`, -1);
-                RED.notify(`typescript: could not convert the node's code to a module: ${reason}`, 'error');
-            });
-    }
-
-    private analyseInBackground(code: string) {
-        this.importsTracker.analyse(code).catch(error => console.warn("[TS] Reading the node's imports failed:", error));
     }
 
     private scheduleContextInference() {

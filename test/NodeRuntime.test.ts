@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, describe, it } from 'node:test';
+import { loadEditorBundle } from './support/EditorBundle';
 
 const PACKAGES: Record<string, string> = {
     'node_modules/esm-default/package.json': '{"name":"esm-default","type":"module","exports":{".":{"types":"./index.d.ts","default":"./index.js"}}}',
@@ -69,7 +70,7 @@ describe('the node runtime', () => {
     const { RED, types } = fakeRed(userDir);
     require(join(__dirname, '..', 'dist', 'typescript.js'))(RED);
     const Config = types.get('typescript-config');
-    const TypeScript = types.get('typescript');
+    const TypeScript = types.get('typescript-m');
     new Config({ id: 'cfg', tsconfig: '', idleTimeoutSeconds: '0.2' });
     const started: any[] = [];
     after(async () => {
@@ -109,20 +110,9 @@ describe('the node runtime', () => {
         assert.deepEqual(node.errors, []);
     });
 
-    it('converts a four-section node at start so its libs keep the values default || module gave them', async () => {
-        const libs = [{ var: 'Client', module: 'esm-default' }, { var: 'named', module: 'esm-named' }, { var: 'cjs', module: 'cjs' }];
-        const node = start({
-            libs,
-            declare: 'type Out = string;',
-            initialize: 'flow.set("started", true);',
-            func: 'const out: Out = [new Client().go(), named.make(), cjs("y"), flow.get("started")].join(",");\nreturn { payload: out };',
-            finalize: '',
-        });
-        const [out] = await send(node, {});
-        assert.equal(out.payload, 'went,5,cjs:y,true');
-        const old = await Promise.all(libs.map(async lib => { const m: any = await RED.import(lib.module); return m.default || m; }));
-        assert.equal([new old[0]().go(), old[1].make(), old[2]('y'), true].join(','), out.payload);
-        assert.deepEqual(node.errors, []);
+    it('passes messages on in a new node that was never opened', async () => {
+        const node = start({ code: loadEditorBundle().nodes.get('typescript-m').defaults.code.value });
+        assert.equal((await send(node, { payload: 'same' }))[0].payload, 'same');
     });
 
     it('passes nothing on when there is no onMessage, and sends with the per-message node', async () => {

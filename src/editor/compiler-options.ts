@@ -1,5 +1,6 @@
 import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, describeMissingMonacoTypeScriptApi } from './monaco';
 import { LatestAdminRequestSender, postJson } from './admin-requests';
+import { TYPESCRIPT_CONFIG_NODE_TYPE } from '../node-definitions';
 
 
 export interface CompilerOptionsResponse {
@@ -61,7 +62,7 @@ const DEFAULT_TSCONFIG_TEXT = `{
 `;
 
 export function registerCompilerConfigNode() {
-RED.nodes.registerType("typescript-config", {
+RED.nodes.registerType(TYPESCRIPT_CONFIG_NODE_TYPE, {
     category: "config",
     defaults: {
         name: { value: "" },

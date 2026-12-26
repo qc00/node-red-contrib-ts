@@ -6,7 +6,7 @@ export const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
 
 /** Where the in-memory files given to the compiler appear to live: inside the user directory, so their imports resolve against its node_modules. */
 export function virtualDirectory(userDir: string): string {
-    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-contrib-ts__`;
+    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-ts__`;
 }
 
 export function virtualPath(userDir: string, fileName: string): string {
