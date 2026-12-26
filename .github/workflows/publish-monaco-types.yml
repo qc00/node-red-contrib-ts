@@ -9,6 +9,10 @@ on:
         type: string
         required: true
         default: 0.31.0
+      only_version:
+        description: Publish typings for this release only, ignoring the oldest release above
+        type: string
+        required: false
       dry_run:
         description: Build and check the packages without publishing them
         type: boolean
@@ -47,7 +51,10 @@ jobs:
       - name: Build and type-check unpublished versions
         env:
           MIN_VERSION: ${{ inputs.min_version }}
-        run: node .github/scripts/build-monaco-types.mjs --min "$MIN_VERSION" --out "$RUNNER_TEMP/monaco-types"
+          ONLY_VERSION: ${{ inputs.only_version }}
+        run: |
+          if [ -n "$ONLY_VERSION" ]; then selection=(--only "$ONLY_VERSION"); else selection=(--min "$MIN_VERSION"); fi
+          node .github/scripts/build-monaco-types.mjs "${selection[@]}" --out "$RUNNER_TEMP/monaco-types"
 
       - name: Publish
         env:
