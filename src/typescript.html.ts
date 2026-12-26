@@ -1,12 +1,9 @@
 import { moduleTypeLoader } from './editor/module-types';
 import { NODE_RED_HANDLER_SIGNATURES } from './declarations';
-import { TYPESCRIPT_CONFIG_NODE_TYPE, TYPESCRIPT_NODE_TYPE } from './node-definitions';
+import { TYPESCRIPT_CONFIG_NODE_TYPE, TYPESCRIPT_NODE_TYPE, type WithMissing } from './node-definitions';
 import { applyNodeCompilerOptions, registerCompilerConfigNode } from './editor/compiler-options';
 import { contextTypeStore } from './editor/context-types';
 import { TypeScriptNodeEditDialogSession } from './editor/dialog-sessions';
-
-
-declare const RED: any;
 
 
 RED.events.on("flows:loaded", () => contextTypeStore.refresh());
@@ -20,7 +17,7 @@ function tr(key: string, params?: Record<string, string | number>) {
     var result = RED._("node-red:" + key);
     if (params) {
         for (var k in params) {
-            result = result.replace("{" + k + "}", params[k]);
+            result = result.replace("{" + k + "}", String(params[k]));
         }
     }
     return result;
@@ -106,8 +103,8 @@ RED.events.on("runtime-state", function (event) {
     }
 });
 
-var installAllowList = ["*"];
-var installDenyList = [];
+var installAllowList: string[] = ["*"];
+var installDenyList: string[] = [];
 
 var settingsAllowList = RED.settings.get("externalModules.modules.allowList");
 var settingsDenyList = RED.settings.get("externalModules.modules.denyList");
@@ -115,8 +112,8 @@ if (settingsAllowList || settingsDenyList) {
     installAllowList = settingsAllowList;
     installDenyList = settingsDenyList;
 }
-installAllowList = RED.utils.parseModuleList(installAllowList);
-installDenyList = RED.utils.parseModuleList(installDenyList);
+const parsedInstallAllowList = RED.utils.parseModuleList(installAllowList);
+const parsedInstallDenyList = RED.utils.parseModuleList(installDenyList);
 
 const NEW_NODE_CODE = `// Type onStart, onMessage or onStop and pick the suggestion to add a handler with its signature.
 
@@ -135,7 +132,7 @@ RED.nodes.registerType(TYPESCRIPT_NODE_TYPE, {
         name: { value: "_DEFAULT_" },
         code: { value: NEW_NODE_CODE },
         outputs: { value: 1 },
-        timeout: { value: RED.settings.functionTimeout || 0 },
+        timeout: { value: (RED.settings as WithMissing<typeof RED.settings, 'functionTimeout'>).functionTimeout || 0 },
         useVm: { value: false },
         updated: { value: 0 },
         tsconfig: { value: "", type: TYPESCRIPT_CONFIG_NODE_TYPE, required: false },
@@ -153,7 +150,9 @@ RED.nodes.registerType(TYPESCRIPT_NODE_TYPE, {
             value: [],
             validate: function (v: any, opt: any) {
                 for (const module of v || []) {
-                    if (!RED.utils.checkModuleAllowed(module, null, installAllowList, installDenyList)) {
+                    // @ts-expect-error The published types want a version and unparsed lists.
+                    const allowed: boolean = RED.utils.checkModuleAllowed(module, null, parsedInstallAllowList, parsedInstallDenyList);
+                    if (!allowed) {
                         return tr("function.error.moduleNotAllowed", { module });
                     }
                 }
@@ -247,7 +246,7 @@ RED.nodes.registerType(TYPESCRIPT_NODE_TYPE, {
             stateId: this.id + "/editor",
             focus: true,
             extraLibs: [],
-        }));
+        })) as WithMissing<AceAjax.Editor, '__stateId' | 'saveView' | 'restoreView'>;
         editor.__stateId = this.id + "/editor";
         const tray = $("#node-input-code-editor").closest(".red-ui-tray");
         const session = new TypeScriptNodeEditDialogSession(this, editor, tray);

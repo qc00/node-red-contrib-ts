@@ -27,6 +27,10 @@ interface CompilerChildProcess {
     kill(signal: 'SIGKILL'): boolean;
 }
 
+function hasExited(child: CompilerChildProcess): boolean {
+    return child.exitCode !== null || child.signalCode !== null;
+}
+
 /** The `typescript` package is ESM-only and this bundle is CommonJS, hence the dynamic imports. */
 export async function startTypeScriptCompiler(currentDirectory: string): Promise<TypeScriptCompiler> {
     const [apiModule, fs, ast] = await Promise.all([
@@ -73,11 +77,12 @@ export async function startTypeScriptCompiler(currentDirectory: string): Promise
             }
         },
         close: async () => {
-            // A process that is shutting down on its own stops answering, including the request to close.
-            await Promise.race([api.close().catch(() => {}), new Promise(resolve => setTimeout(resolve, CLOSE_TIMEOUT_MS).unref())]);
+            // Read first, because `api.close()` drops its reference to the process without waiting for it to exit.
             const child = childProcess();
-            if (!child || child.exitCode !== null || child.signalCode !== null) return;
-            const exited = new Promise<void>(resolve => child.once('exit', resolve));
+            const exited = !child || hasExited(child) ? Promise.resolve() : new Promise<void>(resolve => child.once('exit', resolve));
+            // A process that is shutting down on its own stops answering, including the request to close.
+            await Promise.race([api.close().catch(() => {}).then(() => exited), new Promise(resolve => setTimeout(resolve, CLOSE_TIMEOUT_MS).unref())]);
+            if (!child || hasExited(child)) return;
             child.kill('SIGKILL');
             await exited;
         },
@@ -91,7 +96,7 @@ export async function startTypeScriptCompiler(currentDirectory: string): Promise
         throw error;
     }
     const child = childProcess();
-    if (child && (child.exitCode !== null || child.signalCode !== null)) exit.abort();
+    if (child && hasExited(child)) exit.abort();
     else child?.once('exit', () => exit.abort());
     return compiler;
 }

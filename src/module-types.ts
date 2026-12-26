@@ -60,9 +60,13 @@ function importSpecifierNodes(compiler: TypeScriptCompiler, statements: readonly
     const result: ImportSpecifierNode[] = [];
     for (const statement of statements) {
         let typeOnly: boolean;
-        if (ast.isImportDeclaration(statement)) typeOnly = statement.importClause?.phaseModifier === ast.SyntaxKind.TypeKeyword;
-        else if (ast.isExportDeclaration(statement) && statement.moduleSpecifier) typeOnly = statement.isTypeOnly;
-        else continue;
+        if (ast.isImportDeclaration(statement)) {
+            typeOnly = statement.importClause?.phaseModifier === ast.SyntaxKind.TypeKeyword;
+        } else if (ast.isExportDeclaration(statement) && statement.moduleSpecifier) {
+            typeOnly = statement.isTypeOnly;
+        } else {
+            continue;
+        }
         const moduleSpecifier = statement.moduleSpecifier;
         if (!moduleSpecifier || !ast.isStringLiteral(moduleSpecifier)) continue;
         result.push({ specifier: moduleSpecifier.text, typeOnly, pos: moduleSpecifier.pos, end: moduleSpecifier.end });

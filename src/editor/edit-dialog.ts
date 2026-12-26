@@ -1,8 +1,8 @@
 /** A one-line warning in the free space of an edit dialog's footer; it goes with the dialog's tray. */
 export class EditDialogFooterStatusView {
-    private readonly element: any;
+    private readonly element: JQuery;
 
-    constructor(tray: any) {
+    constructor(tray: JQuery) {
         this.element = $('<span class="ts-dialog-footer-status"></span>').hide().appendTo(tray.find('.red-ui-tray-footer'));
     }
 
@@ -35,7 +35,7 @@ export interface EditDialogPreSaveAction {
  * capture-phase listeners add it before Node-RED sees a click or the confirm shortcut, and the save is completed by clicking Done again.
  */
 export class EditDialogPreSaveActionRunner {
-    private readonly doneButton: any;
+    private readonly doneButton: JQuery;
     private readonly doneButtonText: string;
     private readonly trayElement: HTMLElement;
     private addedDisabledClass = false;
@@ -43,7 +43,7 @@ export class EditDialogPreSaveActionRunner {
     private completingSave = false;
     private disposed = false;
 
-    constructor(tray: any, private readonly actions: EditDialogPreSaveAction[]) {
+    constructor(tray: JQuery, private readonly actions: EditDialogPreSaveAction[]) {
         this.doneButton = tray.find('#node-dialog-ok');
         this.doneButtonText = this.doneButton.text();
         this.trayElement = tray[0];

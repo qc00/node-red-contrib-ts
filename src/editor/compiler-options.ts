@@ -1,11 +1,11 @@
-import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, describeMissingMonacoTypeScriptApi } from './monaco';
+import { monacoTypeScriptApi, monacoVersionCompatProp, describeMissingMonacoTypeScriptApi } from './monaco';
 import { LatestAdminRequestSender, postJson } from './admin-requests';
-import { TYPESCRIPT_CONFIG_NODE_TYPE } from '../node-definitions';
+import { TYPESCRIPT_CONFIG_NODE_TYPE, type TypeScriptConfigNodeDef } from '../node-definitions';
 
 
 export interface CompilerOptionsResponse {
     /** In the compiler's own form (enum numbers, lib file names). */
-    options: Record<string, unknown>;
+    options: Monaco.languages.typescript.CompilerOptions;
     json: Record<string, unknown>;
     errors: string[];
     warnings: string[];
@@ -27,16 +27,13 @@ function applyCompilerOptionsToMonaco(response: CompilerOptionsResponse) {
     monacoTypeScriptApi().typescriptDefaults.setCompilerOptions({ ...options, allowNonTsExtensions: true, allowJs: false });
 }
 
-declare const RED: any;
-declare const window: any;
-
 function selectedTsconfigText(): string | undefined {
-    const configNode = RED.nodes.node($("#node-input-tsconfig").val());
-    return configNode ? configNode.tsconfig : undefined;
+    const configNode: Pick<TypeScriptConfigNodeDef, 'id' | 'tsconfig'> | null = RED.nodes.node($("#node-input-tsconfig").val() as string);
+    return configNode?.tsconfig;
 }
 
 export function applyNodeCompilerOptions() {
-    if (!monacoTypeScriptApiIfAvailable()) {
+    if (!monacoVersionCompatProp('typescript')) {
         console.warn(`[TS] No type checking in the editor: ${describeMissingMonacoTypeScriptApi()}`);
         return;
     }
@@ -47,7 +44,7 @@ export function applyNodeCompilerOptions() {
 
 /** tsconfig files allow comments and trailing commas; Monaco's JSON checking is global, so the returned function puts it back. */
 function allowJsonComments(): () => void {
-    const jsonDefaults = window.monaco?.json?.jsonDefaults || window.monaco?.languages?.json?.jsonDefaults;
+    const jsonDefaults = monacoVersionCompatProp('json')?.jsonDefaults;
     if (!jsonDefaults) return () => {};
     const previous = jsonDefaults.diagnosticsOptions;
     jsonDefaults.setDiagnosticsOptions({ ...previous, allowComments: true, trailingCommas: "ignore" });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { it } from 'node:test';
 import { Compiler } from '../src/compiler-interface';
-import type { TypeScriptCompiler } from '../src/compiler-process';
+import { startTypeScriptCompiler, type TypeScriptCompiler } from '../src/compiler-process';
 
 const log = { info() {}, warn() {} };
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -158,4 +158,13 @@ it('starts a new process for the next operation after the process exits by itsel
         assert.deepEqual(warnings, ['TypeScript compiler process stopped unexpectedly']);
     } finally { await compiler.shutdown(); }
     assert.equal(fakes.length, 2);
+});
+
+it('waits for the compiler process to exit when closing, and kills one that hangs', async () => {
+    const [responsive, hanging] = await Promise.all([startTypeScriptCompiler(process.cwd()), startTypeScriptCompiler(process.cwd())]);
+    const hangingProcess = (hanging.api as any).client.process;
+    hangingProcess.kill('SIGSTOP');
+    await Promise.all([responsive.close(), hanging.close()]);
+    assert.equal(responsive.exitSignal.aborted, true);
+    assert.equal(hangingProcess.signalCode, 'SIGKILL');
 });

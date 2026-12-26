@@ -1,8 +1,6 @@
 import { ContextTypeRegistry, ContextTypeRegistrySnapshot, InferredContextSet, generateContextDeclarations, ContextScope } from '../context-types';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
-declare const RED: any;
-
 type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[] }>;
 
 /** The as-deployed context key types, overlaid with what the user has edited since. */
@@ -197,7 +195,7 @@ export async function inferContextSetsWithQuickInfo(
     return sets;
 }
 
-async function quickInfoTextAt(editor: any, offset: number): Promise<string | undefined> {
+async function quickInfoTextAt(editor: Monaco.editor.ICodeEditor, offset: number): Promise<string | undefined> {
     const model = editor.getModel();
     if (!model || model.getLanguageId() !== "typescript") return undefined;
     const getWorker = await monacoTypeScriptApi().getTypeScriptWorker();
@@ -207,6 +205,6 @@ async function quickInfoTextAt(editor: any, offset: number): Promise<string | un
 }
 
 /** Infers the types stored by the `set` calls in `code`, the text of a Monaco editor, from its TypeScript worker. */
-export function inferContextSetsInEditor(editor: any, code: string, signal: AbortSignal): Promise<InferredContextSet[]> {
+export function inferContextSetsInEditor(editor: Monaco.editor.ICodeEditor, code: string, signal: AbortSignal): Promise<InferredContextSet[]> {
     return inferContextSetsWithQuickInfo(code, offset => quickInfoTextAt(editor, offset), signal);
 }

@@ -22,3 +22,11 @@ export interface TypeScriptConfigNodeDef extends NodeDef {
     persistentService?: boolean;
     idleTimeoutSeconds?: number | string;
 }
+
+/**
+ * `T` with untyped members that its published types lack; `undefined` if `T` can be.
+ * Stops compiling once an update of the types adds one of them.
+ */
+export type WithMissing<T, K extends string> = [K & keyof NonNullable<T>] extends [never]
+    ? (NonNullable<T> & { [P in K]: any }) | Extract<T, undefined>
+    : `'${K & keyof NonNullable<T> & string}' is typed now: remove WithMissing`;

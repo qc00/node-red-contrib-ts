@@ -1,7 +1,6 @@
 import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_HANDLER_SIGNATURES, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../declarations';
-import { monacoTypeScriptApi, setExtraLib } from './monaco';
+import { monacoTypeScriptApi, setExtraLib, type MonacoTypeScriptApi } from './monaco';
 
-declare const window: any;
 function throwRequired(name: string): never { throw new Error(name + ' is required'); }
 
 /** Node's ES module extension, so the editor resolves imports the way the deploy-time check does. */
@@ -13,11 +12,11 @@ const replacedNodeRedLibPattern = /types\/(node-red\/(func|util)|extraModuleLibs
 const nodeGlobalsLibPattern = /types\/node\/globals\/index\.d\.ts$/;
 const nodeGlobalDeclaration = 'declare var global: typeof globalThis;';
 
-function copyNodeRedTypeLibs(mts: any) {
+function copyNodeRedTypeLibs(mts: MonacoTypeScriptApi) {
     // Libs loaded by the extraLibs option of RED.editor.createEditor
     // (node-red/packages/node_modules/@node-red/editor-client/src/js/ui/editors/code-editors/monaco.js)
-    const jsLibs: Record<string, { content: string }> = mts.javascriptDefaults.getExtraLibs();
-    const tsLibs: Record<string, { content: string }> = mts.typescriptDefaults.getExtraLibs();
+    const jsLibs = mts.javascriptDefaults.getExtraLibs();
+    const tsLibs = mts.typescriptDefaults.getExtraLibs();
     for (const uri of Object.keys(jsLibs)) {
         if (replacedNodeRedLibPattern.test(uri) || !jsLibs[uri]?.content) continue;
         const content = nodeGlobalsLibPattern.test(uri)
@@ -30,7 +29,7 @@ function copyNodeRedTypeLibs(mts: any) {
 let followingNodeRedTypeLibs = false;
 
 /** Node-RED fetches its Node typings on the first editor of a page and adds them once they arrive, which can be after `configMonaco`. */
-function followNodeRedTypeLibs(mts: any) {
+function followNodeRedTypeLibs(mts: MonacoTypeScriptApi) {
     if (followingNodeRedTypeLibs) return;
     followingNodeRedTypeLibs = true;
     mts.javascriptDefaults.onDidExtraLibsChange(() => copyNodeRedTypeLibs(mts));
@@ -45,12 +44,11 @@ const HANDLER_SNIPPETS = [
 let handlerSnippetsRegistered = false;
 
 /** Offers each handler with its signature as a completion in the nodes' code models. */
-function registerHandlerSnippets(isNodeCodeModel: (model: any) => boolean) {
+function registerHandlerSnippets(monaco: typeof Monaco, isNodeCodeModel: (model: Monaco.editor.ITextModel) => boolean) {
     if (handlerSnippetsRegistered) return;
     handlerSnippetsRegistered = true;
-    const monaco = window.monaco;
     monaco.languages.registerCompletionItemProvider('typescript', {
-        provideCompletionItems(model: any, position: any) {
+        provideCompletionItems(model, position) {
             if (!isNodeCodeModel(model)) return { suggestions: [] };
             const word = model.getWordUntilPosition(position);
             const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
@@ -69,7 +67,7 @@ function registerHandlerSnippets(isNodeCodeModel: (model: any) => boolean) {
     });
 }
 
-export function configMonaco(editor: any) {
+export function configMonaco(editor: Monaco.editor.ICodeEditor) {
     const monaco = window.monaco || throwRequired("monaco");
     const mts = monacoTypeScriptApi();
     const tsEditor = editor || throwRequired("tsEditor");
@@ -77,7 +75,7 @@ export function configMonaco(editor: any) {
 
     copyNodeRedTypeLibs(mts);
     followNodeRedTypeLibs(mts);
-    registerHandlerSnippets(model => model.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION));
+    registerHandlerSnippets(monaco, model => model.uri.path.endsWith(NODE_CODE_MODEL_EXTENSION));
     setExtraLib(`${NODE_RED_ENV_DECLARATION_SOURCE}\n${NODE_RED_SANDBOX_VALUE_DECLARATIONS}`, envDeclarePath);
 
     tsConfig.setDiagnosticsOptions({

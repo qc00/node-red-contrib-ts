@@ -6,7 +6,9 @@ import { collectCodeTypeFiles, readCodeImports } from './module-types';
 
 export const ADMIN_ROUTE_PREFIX = '/typescript-node';
 
-const text = (value: unknown) => typeof value === 'string' ? value : '';
+function text(value: unknown): string {
+    return typeof value === 'string' ? value : '';
+}
 
 /** Serves the editor what only the runtime can compute */
 export function registerTypeScriptAdminRoutes(RED: NodeAPI, typeCheckService: DeployTypeCheckCoordinator, compiler: Compiler) {

@@ -5,9 +5,6 @@ import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './import
 import { moduleTypeLoader, requestCodeImports, requestModuleTypes } from './module-types';
 import { configMonaco } from './setup';
 
-declare const RED: any;
-declare const window: any;
-
 // Each call site costs a round trip to the TypeScript worker and a changed declaration
 // re-validates every open model, so inference waits for a pause in typing.
 const CONTEXT_INFERENCE_DELAY_MS = 800;
@@ -32,6 +29,13 @@ export interface NodeRedCodeEditor {
     focus(): void;
     resize(): void;
     destroy(): void;
+}
+
+type PossibleEditorTypes = NodeRedCodeEditor | Monaco.editor.ICodeEditor;
+
+/** Node-RED adds its own members, `type` included, to the Monaco editors it creates. */
+function isMonacoEditor(editor: PossibleEditorTypes): editor is Monaco.editor.ICodeEditor {
+    return !('type' in editor) || editor.type === undefined || editor.type === 'monaco';
 }
 
 /** Everything one open edit dialog of a typescript node owns; Node-RED's dialog callbacks delegate to it. */
@@ -96,7 +100,7 @@ export class TypeScriptNodeEditDialogSession {
         this.stopWatchingExpandedEditor();
         const monacoEditors = window.monaco?.editor;
         if (!monacoEditors?.onDidCreateEditor) return;
-        const creation = monacoEditors.onDidCreateEditor((created: any) => {
+        const creation = monacoEditors.onDidCreateEditor(created => {
             if (!created.getContainerDomNode().closest(EXPANDED_EDITOR_CONTAINER_SELECTOR)) return;
             this.stopWatchingExpandedEditor();
             if (created.getModel()) {
@@ -156,8 +160,8 @@ export class TypeScriptNodeEditDialogSession {
         delete this.node.dialogSession;
     }
 
-    private configureEditor(editor: any) {
-        if (editor.type !== undefined && editor.type !== 'monaco') {
+    private configureEditor(editor: PossibleEditorTypes) {
+        if (!isMonacoEditor(editor)) {
             console.warn('[TS] The code editor is not Monaco, so it has no type checking:', editor.type);
             return;
         }
@@ -181,7 +185,7 @@ export class TypeScriptNodeEditDialogSession {
 
     /** Re-derives what the node stores in context from its code and refreshes the `get` types; a new edit or closing the dialog aborts it. */
     private async inferContextSets(signal: AbortSignal) {
-        if (this.editor.type !== 'monaco') return;
+        if (!isMonacoEditor(this.editor)) return;
         const sets = await inferContextSetsInEditor(this.editor, this.editor.getValue(), signal);
         if (signal.aborted) return;
         contextTypeStore.replaceContributor(this.node.id, this.node.z || '', sets);

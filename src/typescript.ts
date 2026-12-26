@@ -91,7 +91,7 @@ class NodeWrapper {
     }
 }
 
-const sendResults = (send: SendFun, msgid: string, msgs: any) => {
+function sendResults(send: SendFun, msgid: string, msgs: any) {
     if (msgs == null) return;
     if (!Array.isArray(msgs)) msgs = [msgs];
     for (const output of msgs) {
@@ -345,7 +345,9 @@ export = (RED: NodeAPI) => {
         this.on('close', () => compiler.unregisterSettings(this.id));
 
         this.compilerOptions = resolveTsconfig(def.tsconfig).then(resolved => {
-            for (const warning of resolved.warnings) this.warn(`tsconfig: ${warning}`);
+            for (const warning of resolved.warnings) {
+                this.warn(`tsconfig: ${warning}`);
+            }
             if (resolved.errors.length) throw new Error(`tsconfig has errors: ${resolved.errors.join('; ')}`);
             return resolved;
         }, error => { throw new Error(`tsconfig could not be checked: ${error?.message || error}`); });
@@ -413,15 +415,5 @@ export = (RED: NodeAPI) => {
     
     (RED.nodes.registerType as any)(TYPESCRIPT_NODE_TYPE, TypeScriptNode, {
         dynamicModuleList: "libs",
-        settings: {
-            functionExternalModules: {
-                value: true,
-                exportable: true
-            },
-            functionTimeout: {
-                value:0,
-                exportable: true
-            }
-        }
     });
 };

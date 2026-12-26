@@ -1,5 +1,5 @@
 import type { CodeModuleTypeFiles, NodeCodeImports } from '../module-types';
-import { monacoTypeScriptApi, monacoTypeScriptApiIfAvailable, removeExtraLibsWhere } from './monaco';
+import { monacoTypeScriptApi, monacoVersionCompatProp, removeExtraLibsWhere } from './monaco';
 import { postJson } from './admin-requests';
 
 
@@ -23,7 +23,9 @@ export class EditorModuleTypeLoader {
     private builtinModules = new Set<string>();
 
     register(result: CodeModuleTypeFiles) {
-        for (const name of result.builtinModules) this.builtinModules.add(name);
+        for (const name of result.builtinModules) {
+            this.builtinModules.add(name);
+        }
         const tsDefaults = monacoTypeScriptApi().typescriptDefaults;
         const current = tsDefaults.getExtraLibs();
         for (const file of result.files) {
@@ -34,12 +36,14 @@ export class EditorModuleTypeLoader {
             const builtin = specifier.replace(/^node:/, '');
             if (this.builtinModules.has(builtin)) this.loadBuiltin(builtin);
         }
-        for (const specifier of result.untyped) this.declareUntyped(specifier);
+        for (const specifier of result.untyped) {
+            this.declareUntyped(specifier);
+        }
     }
 
     /** Modules may have been installed by a deploy; the next load declares the ones still without typings again. */
     forgetUntyped() {
-        if (monacoTypeScriptApiIfAvailable()) removeExtraLibsWhere(filePath => filePath.startsWith(UNTYPED_MODULE_LIB_PREFIX));
+        if (monacoVersionCompatProp('typescript')) removeExtraLibsWhere(filePath => filePath.startsWith(UNTYPED_MODULE_LIB_PREFIX));
     }
 
     private declareUntyped(moduleName: string) {
