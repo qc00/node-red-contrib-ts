@@ -1,23 +1,4 @@
-import * as path from 'path';
 import type { TypeScriptCompiler } from './compiler-process';
-
-export const NODE_MODULE_KIND_NODE_NEXT = 199;
-export const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
-
-/** Where the in-memory files given to the compiler appear to live: inside the user directory, so their imports resolve against its node_modules. */
-export function virtualDirectory(userDir: string): string {
-    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-ts__`;
-}
-
-export function virtualPath(userDir: string, fileName: string): string {
-    return `${virtualDirectory(userDir)}/${fileName}`;
-}
-
-/** Offsets into a text, `end` exclusive. */
-export interface TextSpan {
-    start: number;
-    end: number;
-}
 
 /** Compiler options in the compiler's own form: enum numbers, lib file names. */
 export type CompilerOptionValues = Record<string, unknown>;
@@ -36,8 +17,6 @@ export interface ResolvedCompilerOptions {
     /** The options set in the tsconfig that change the JavaScript produced by transpiling. */
     emitOptions: CompilerOptionValues;
 }
-
-const HONOURED_TOP_LEVEL_KEYS = ['compilerOptions', '$schema'];
 
 const EMIT_SHAPING_OPTIONS = [
     'outDir', 'outFile', 'rootDir', 'declaration', 'declarationDir', 'declarationMap',
@@ -77,7 +56,7 @@ export async function resolveCompilerOptions(
             errors.push('tsconfig must be an object');
         } else if (config) {
             for (const key of Object.keys(config)) {
-                if (!HONOURED_TOP_LEVEL_KEYS.includes(key)) {
+                if (key !== 'compilerOptions' && key !== '$schema') {
                     warnings.push(`"${key}" is ignored: only "compilerOptions" is used`);
                 }
             }

@@ -1,6 +1,14 @@
 
+export type ContextKeyTypes = Record<string, string>;
 
-export type ContextScope = 'node' | 'flow' | 'global';
+export interface ContextScopeKeyTypes {
+    node: ContextKeyTypes;
+    flow: ContextKeyTypes;
+    global: ContextKeyTypes;
+}
+
+export type ContextScope = keyof ContextScopeKeyTypes;
+export const EMPTY_CONTEXT_SCOPE_KEY_TYPES: ContextScopeKeyTypes = { node: {}, flow: {}, global: {} };
 
 export interface InferredContextSet {
     scope: ContextScope;
@@ -123,16 +131,6 @@ export class ContextTypeRegistry {
         return this.snapshot;
     }
 }
-
-export type ContextKeyTypes = Record<string, string>;
-
-export interface ContextScopeKeyTypes {
-    node: ContextKeyTypes;
-    flow: ContextKeyTypes;
-    global: ContextKeyTypes;
-}
-
-export const EMPTY_CONTEXT_SCOPE_KEY_TYPES: ContextScopeKeyTypes = { node: {}, flow: {}, global: {} };
 
 function keyMapType(keyTypes: ContextKeyTypes): string {
     const members = Object.keys(keyTypes).sort().map(key => `${JSON.stringify(key)}: ${keyTypes[key]};`);

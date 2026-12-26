@@ -1,6 +1,7 @@
 import * as path from 'path';
 import type { TypeScriptCompiler } from './compiler-process';
-import { CompilerOptionValues, MODULE_RESOLUTION_KIND_NODE_NEXT, NODE_MODULE_KIND_NODE_NEXT, virtualPath } from './compiler-options';
+import { CompilerOptionValues } from './compiler-options';
+import { virtualPath } from './compiler-interface';
 import { builtinModules } from 'module';
 
 export interface ModuleTypeFile {
@@ -31,6 +32,9 @@ const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 const TYPE_SOURCE_FILE_PATTERN = /\.[mc]?ts$/;
 /** Cannot find module, no declaration file, and the variant suggesting another `moduleResolution`. */
 const UNRESOLVED_MODULE_CODES = [2307, 7016, 2792];
+
+const NODE_MODULE_KIND_NODE_NEXT = 199;
+const MODULE_RESOLUTION_KIND_NODE_NEXT = 99;
 
 /**
  * `types: []` and `noLib` keep Node's and the language's own declarations out: the editor has those already.

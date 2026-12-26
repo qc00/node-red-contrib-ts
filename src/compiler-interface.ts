@@ -2,6 +2,19 @@ import { CLOSE_TIMEOUT_MS, startTypeScriptCompiler, TypeScriptCompiler } from '.
 import { readCodeImports } from './module-types';
 import type { CompilerOptionValues } from './compiler-options';
 
+// #region virtual path helpers (to avoid circular references in type-checker.ts)
+import * as path from 'path';
+
+/** Where the in-memory files given to the compiler appear to live: inside the user directory, so their imports resolve against its node_modules. */
+function virtualDirectory(userDir: string): string {
+    return `${path.resolve(userDir).replace(/\\/g, '/')}/__node-red-ts__`;
+}
+
+export function virtualPath(userDir: string, fileName: string): string {
+    return `${virtualDirectory(userDir)}/${fileName}`;
+}
+// #endregion
+
 export interface CompilerSettings {
     keepAlive: boolean;
     idleTimeoutSeconds: number;

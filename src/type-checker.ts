@@ -3,7 +3,8 @@ import type { Program, Snapshot, Checker } from 'typescript/async';
 import type { TypeScriptCompiler } from './compiler-process';
 import { EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations, ContextTypeRegistry, ContextTypeRegistryEntry, ContextTypeRegistrySnapshot, ContextScope, InferredContextSet } from './context-types';
 import { NODE_RED_ENV_DECLARATION_FILE_NAME, NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from './declarations';
-import { CompilerOptionValues, ResolvedCompilerOptions, TextSpan, virtualDirectory } from './compiler-options';
+import { CompilerOptionValues, ResolvedCompilerOptions } from './compiler-options';
+import { virtualPath } from './compiler-interface';
 import type { CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript/ast';
 
 export interface NodeSourceDefinition {
@@ -47,6 +48,12 @@ interface WrittenSources {
     files: [string, string][];
     rootFilesOf: Map<TypeCheckGroup, string[]>;
     nodesOf: Map<TypeCheckGroup, WrittenNodeSource[]>;
+}
+
+/** Offsets into a text, `end` exclusive. */
+interface TextSpan {
+    start: number;
+    end: number;
 }
 
 const CONTEXT_VALIDATION_FILE_NAME = '__context-types.mts';
@@ -123,12 +130,10 @@ function megabytes(bytes: number): string {
 
 /** Type-checks a set of typescript nodes and derives the context key types from their `set` calls. */
 export class DeployTypeChecker {
-    private readonly directory: string;
     private readonly typeRoots: string[];
 
-    constructor(userDir: string) {
+    constructor(private readonly userDir: string) {
         const root = path.resolve(userDir).replace(/\\/g, '/');
-        this.directory = virtualDirectory(userDir);
         const bundled = bundledTypeRoot();
         this.typeRoots = [`${root}/node_modules/@types`, ...(bundled ? [bundled] : [])];
     }
@@ -181,7 +186,7 @@ export class DeployTypeChecker {
 
             const entries = registry.entries();
             const nonPortable = new Map<ContextTypeRegistryEntry, string>();
-            const validationPath = `${this.directory}/${CONTEXT_VALIDATION_FILE_NAME}`;
+            const validationPath = virtualPath(this.userDir, CONTEXT_VALIDATION_FILE_NAME);
             const checkSources = this.writeSources(
                 groups,
                 definition => generateContextDeclarations(registry.keyTypesFor(definition.id, definition.flowId)),
@@ -278,7 +283,7 @@ export class DeployTypeChecker {
         contextDeclarationsOf: (definition: NodeSourceDefinition) => string,
         extraFiles: Record<string, string> = {},
     ): WrittenSources {
-        const environmentPath = `${this.directory}/${NODE_RED_ENV_DECLARATION_FILE_NAME}`;
+        const environmentPath = virtualPath(this.userDir, NODE_RED_ENV_DECLARATION_FILE_NAME);
         const files = new Map<string, string>([[environmentPath, NODE_RED_ENV_DECLARATION_SOURCE], ...Object.entries(extraFiles)]);
         const rootFilesOf = new Map<TypeCheckGroup, string[]>();
         const nodesOf = new Map<TypeCheckGroup, WrittenNodeSource[]>();
@@ -286,8 +291,8 @@ export class DeployTypeChecker {
             const nodes: WrittenNodeSource[] = [];
             for (const target of group.targets) {
                 const stem = nodeFileStem(target.definition.id);
-                const filePath = `${this.directory}/${stem}.mts`;
-                const handlersPath = `${this.directory}/__handlers_${stem}.mts`;
+                const filePath = virtualPath(this.userDir, `${stem}.mts`);
+                const handlersPath = virtualPath(this.userDir, `__handlers_${stem}.mts`);
                 const source = new NodeVirtualSource(target.definition, contextDeclarationsOf(target.definition));
                 files.set(filePath, source.text);
                 files.set(handlersPath, handlersCheckSource(stem));
