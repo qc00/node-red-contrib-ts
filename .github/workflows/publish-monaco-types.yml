@@ -1,0 +1,65 @@
+name: Publish monaco-editor typings
+
+# Publishes @qc00/monaco-editor-types through npm trusted publishing. npm identifies this workflow by its file name.
+on:
+  workflow_dispatch:
+    inputs:
+      min_version:
+        description: Oldest monaco-editor release to publish typings for
+        type: string
+        required: true
+        default: 0.31.0
+      dry_run:
+        description: Build and check the packages without publishing them
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-monaco-types
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Check that npm supports trusted publishing
+        run: |
+          if ! printf '%s\n' 11.5.1 "$(npm --version)" | sort -VC; then
+            echo '::error::npm 11.5.1 or later is required'
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Build and type-check unpublished versions
+        env:
+          MIN_VERSION: ${{ inputs.min_version }}
+        run: node .github/scripts/build-monaco-types.mjs --min "$MIN_VERSION" --out "$RUNNER_TEMP/monaco-types"
+
+      - name: Publish
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/monaco-types/manifest.json"
+          flags=()
+          verb=Published
+          if [ "$DRY_RUN" = true ]; then flags+=(--dry-run); verb='Would publish'; fi
+          if [ "$(jq length "$manifest")" = 0 ]; then echo 'Every matching version is already published.' >> "$GITHUB_STEP_SUMMARY"; fi
+          while IFS=$'\t' read -r version dir tag; do
+            npm publish "$dir" --tag "$tag" "${flags[@]}" < /dev/null
+            echo "- $verb $version (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+          done < <(jq -r '.[] | [.version, .dir, .tag] | @tsv' "$manifest")
