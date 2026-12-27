@@ -41,10 +41,14 @@ export function registerTypeScriptNode(RED: NodeAPI, compiler: Compiler, typeChe
 
         this.on('input', (msg: any, send: any, done: (err?: any) => void) => codeRunner.handleMessage(msg, send, done));
 
-        this.on('close', async () => {
-            typeCheckCoordinator.unregister(this.id);
-            await codeRunner.stop();
-            if (this.clearStatus) this.status({});
+        this.on('close', async (removed: boolean, done: () => void) => {
+            try {
+                typeCheckCoordinator.unregister(this.id);
+                await codeRunner.stop(removed);
+                if (this.clearStatus) this.status({});
+            } finally {
+                done();
+            }
         });
     };
 

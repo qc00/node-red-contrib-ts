@@ -1,4 +1,4 @@
-
+import type { Msg, NodeWrapper } from '../runtime/sandbox';
 
 export const NODE_RED_ENV_DECLARATION_FILE_NAME = 'node-red-ts-env.d.ts';
 
@@ -70,6 +70,10 @@ interface NodeRedFunctionNode {
     done(err?: any): void;
 
     status(status: NodeRedStatus): void;
+    /** Node-RED waits until \`done\` is called. */
+    on(event: 'close', callback: (done: () => void) => void): void;
+    /** Node-RED waits until \`done\` is called; \`removed\` is false when the node is only restarted. */
+    on(event: 'close', callback: (removed: boolean, done: () => void) => void): void;
     on(event: 'close', callback: () => void): void;
 }
 
@@ -77,7 +81,8 @@ interface NodeRedFunctionNode {
 interface NodeRedFunctionModule {
     onStart?(): unknown;
     onMessage?(msg: NodeMessage, node: NodeRedFunctionNode): NodeRedSendable | void | Promise<NodeRedSendable | void>;
-    onStop?(): unknown;
+    /** Node-RED waits for a returned promise; \`removed\` is false when the node is only restarted. */
+    onStop?(removed: boolean): unknown;
 }
 
 interface NodeRedEnv {
@@ -121,6 +126,10 @@ declare const __global: typeof globalThis;
 export const NODE_RED_HANDLER_SIGNATURES = {
     onStart: 'export async function onStart()',
     onMessage: 'export async function onMessage(msg: NodeMessage, node: NodeRedFunctionNode): Promise<NodeRedSendable | void>',
-    onStop: 'export async function onStop()',
-} as const;
+    onStop: 'export async function onStop(removed: boolean)',
+} as const satisfies Record<HandlerName, string>;
+
+/** What the runtime passes to each handler; must match the parameters in `NODE_RED_HANDLER_SIGNATURES`. */
+export type HandlerArguments = { onStart: [], onMessage: [msg: Msg, node: NodeWrapper], onStop: [removed: boolean] };
+export type HandlerName = keyof HandlerArguments;
 

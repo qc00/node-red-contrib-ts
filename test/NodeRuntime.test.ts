@@ -76,7 +76,7 @@ describe('the node runtime', () => {
     new Config({ id: 'cfg', tsconfig: '', idleTimeoutSeconds: '0.2' });
     const started: any[] = [];
     after(async () => {
-        for (const node of started) node.emit('close');
+        for (const node of started) node.emit('close', false, () => {});
         rmSync(userDir, { recursive: true, force: true });
     });
 
@@ -192,11 +192,23 @@ describe('the node runtime', () => {
 
     it('runs onStop of a node closed while it was still compiling, without reporting an error', async () => {
         const node = start({ code: 'export function onStart() { flow.set("phase", "started"); }\nexport function onStop() { flow.set("phase", "stopped"); }\n' });
-        node.emit('close');
+        node.emit('close', false, () => {});
         for (let i = 0; i < 100 && node.context().flow.get('phase') !== 'stopped'; i++) await new Promise(resolve => setTimeout(resolve, 20));
         assert.equal(node.context().flow.get('phase'), 'stopped');
         assert.deepEqual(node.errors, []);
     });
+
+    for (const useVm of [false, true]) {
+        it(`finishes closing after onStop, which knows whether the node was removed, ${useVm ? 'in vm mode' : 'in function mode'}`, async () => {
+            const code = 'export async function onStop(removed: boolean) { await new Promise(resolve => setTimeout(resolve, 20)); flow.set("stopped", removed); if (removed) throw new Error("late"); }\n';
+            for (const removed of [false, true]) {
+                const node = start({ useVm, code });
+                await new Promise<void>(done => node.emit('close', removed, done));
+                assert.equal(node.context().flow.get('stopped'), removed);
+                assert.equal(node.errors.length, removed ? 1 : 0);
+            }
+        });
+    }
 
     it('fails the config node with an invalid tsconfig, and every node using it', async () => {
         const config = new Config({ id: 'invalid', tsconfig: '{ "compilerOptions": { "strictt": true } }', idleTimeoutSeconds: '0.2' });

@@ -125,10 +125,10 @@ export class CodeRunner {
     }
 
     /** Runs `onStop` once the code has started; code that failed to start has nothing to stop. */
-    async stop() {
+    async stop(removed: boolean) {
         const sandbox = await this.starting?.catch(() => undefined);
         try {
-            await sandbox?.callHandler('onStop');
+            await sandbox?.callHandler('onStop', removed);
         } catch (error: any) {
             this.node.error('Error in onStop: ' + (error?.stack || error?.message || error));
         }

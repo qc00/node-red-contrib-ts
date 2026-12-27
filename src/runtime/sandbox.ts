@@ -1,4 +1,5 @@
 import * as vm from 'vm';
+import type { HandlerArguments, HandlerName } from '../shared/declarations';
 import type { TypeScriptNode } from './typescript-node';
 
 export type Msg = {
@@ -8,7 +9,6 @@ export type Msg = {
 export type SendFun = (msg: Msg|Msg[]) => void;
 export type DoneFun = (err?: any) => void;
 
-type HandlerName = 'onStart' | 'onMessage' | 'onStop';
 type NodeHandlers = { [name in HandlerName]?: (...args: any[]) => unknown };
 
 /** The `node` that the code sees; it must not give access to the real node, which has the whole `RED`. */
@@ -99,7 +99,7 @@ export abstract class Sandbox {
     abstract evaluate(output: string, requireModule: (specifier: string) => any): Promise<void>;
 
     /** Does nothing when the module does not export the handler. */
-    abstract callHandler(name: HandlerName, ...args: [] | [Msg, NodeWrapper]): unknown;
+    abstract callHandler<N extends HandlerName>(name: N, ...args: HandlerArguments[N]): unknown;
 
     clearTimers() {
         this.timeouts.forEach(clearTimeout);
@@ -186,15 +186,15 @@ export class FunctionSandbox extends Sandbox {
         this.handlers = nodeModule.exports;
     }
 
-    callHandler(name: HandlerName, ...args: [] | [Msg, NodeWrapper]) {
+    callHandler<N extends HandlerName>(name: N, ...args: HandlerArguments[N]) {
         return this.handlers[name]?.(...args);
     }
 }
 
 const VM_HANDLER_SCRIPTS: Record<HandlerName, vm.Script> = {
-    onStart: new vm.Script('module.exports.onStart?.()'),
-    onMessage: new vm.Script('module.exports.onMessage?.(_msg, _node)'),
-    onStop: new vm.Script('module.exports.onStop?.()'),
+    onStart: new vm.Script('module.exports.onStart?.(..._args)'),
+    onMessage: new vm.Script('module.exports.onMessage?.(..._args)'),
+    onStop: new vm.Script('module.exports.onStop?.(..._args)'),
 };
 
 export class VmSandbox extends Sandbox {
@@ -222,8 +222,8 @@ export class VmSandbox extends Sandbox {
         await new vm.Script(`(function () { ${moduleBodyOf(output)} })()`).runInContext(this.vmContext, this.runOptions);
     }
 
-    callHandler(name: HandlerName, ...args: [] | [Msg, NodeWrapper]) {
-        [this.vmContext._msg, this.vmContext._node] = args;
+    callHandler<N extends HandlerName>(name: N, ...args: HandlerArguments[N]) {
+        this.vmContext._args = args;
         return VM_HANDLER_SCRIPTS[name].runInContext(this.vmContext, this.runOptions);
     }
 }

@@ -44,6 +44,20 @@ describe('editor declarations', () => {
         assert.deepEqual(program.bodyDiagnostics(), []);
     });
 
+    it('types the arguments of a close listener by how many it declares', async () => {
+        const program = await EditorProgramFixture.create(packages, {
+            userDir,
+            tsconfig: STRICT,
+            code: inOnMessage([
+                'node.on("close", () => {});',
+                'node.on("close", done => { done(); });',
+                'node.on("close", (removed: boolean, done: () => void) => { done(); });',
+                'node.on("close", removed => { const flag: boolean = removed; });',
+            ].join('\n')),
+        });
+        assert.deepEqual(program.bodyDiagnostics(), ["5:37 TS2322: Type '() => void' is not assignable to type 'boolean'."]);
+    });
+
     it('generates declaration files without problems of their own', async () => {
         const program = await EditorProgramFixture.create(packages, { userDir, code: inOnMessage('return msg;') });
         for (const filePath of program.generatedFilePaths()) {

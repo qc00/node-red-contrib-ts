@@ -38,7 +38,7 @@ It may export three handlers, all optional:
 
 - `onStart()` runs when the node starts;
 - `onMessage(msg, node)` runs for every message, and what it returns is sent, as in a function node; it can also return nothing and send with `node.send`;
-- `onStop()` runs when the node stops.
+- `onStop(removed)` runs when the node stops; `removed` is `false` when it is only restarted; Node-RED waits up to 15 seconds for any returned promise.
 
 Typing `onStart`, `onMessage` or `onStop` offers the handler with its signature.
 
