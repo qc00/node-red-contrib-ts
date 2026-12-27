@@ -59,8 +59,6 @@ interface NodeRedFunctionNode {
     readonly name: string;
     readonly path: string;
     readonly outputCount: number;
-    readonly packageVersion: string;
-    readonly buildDate: string;
 
     log(message: string): void;
     warn(message: string): void;

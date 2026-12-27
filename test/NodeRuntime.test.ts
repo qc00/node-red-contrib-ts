@@ -30,13 +30,15 @@ function fakeRed(userDir: string) {
     const store = () => { const values = new Map<string, any>(); return { get: (k: string) => values.get(k), set: (k: string, v: any) => values.set(k, v), keys: () => [...values.keys()] }; };
     const flow = store();
     const global = store();
+    let generatedIds = 0;
     const RED: any = {
         settings: { userDir },
         log: { info() {}, warn() {}, error() {}, debug() {} },
         events: { on() {} },
         auth: { needsPermission: () => (_req: any, _res: any, next: any) => next() },
         httpAdmin: { get() {}, post() {} },
-        util: { getSetting: () => undefined },
+        _: (key: string, params?: Record<string, string>) => [key, ...Object.values(params || {})].join(' '),
+        util: { getSetting: (node: any, name: string) => name === 'NODE_ID' ? node.id : undefined, cloneMessage: structuredClone, generateId: () => `generated${++generatedIds}` },
         import: (specifier: string) => isBuiltin(specifier)
             ? import(specifier)
             : import(pathToFileURL(localRequire.resolve(specifier)).href),
@@ -50,7 +52,7 @@ function fakeRed(userDir: string) {
                     on: events.on.bind(events), emit: events.emit.bind(events),
                     log: (m: string) => node.logged.push(m), warn: (m: string) => node.logged.push(m),
                     error: (m: any) => node.errors.push(String(m?.message || m)), debug() {}, trace() {},
-                    status() {}, send() {},
+                    status() {}, sent: [] as any[], send: (outputs: any[][]) => node.sent.push(...outputs.flat()),
                     context: () => ({ ...store(), flow, global }),
                 });
                 nodes.set(def.id, node);
@@ -68,7 +70,7 @@ describe('the node runtime', () => {
     }
     writeFileSync(join(userDir, 'package.json'), '{"name":"user-dir","private":true}');
     const { RED, types } = fakeRed(userDir);
-    require(join(__dirname, '..', 'dist', 'typescript.js'))(RED);
+    require(join(__dirname, '..', 'dist', 'main.js'))(RED);
     const Config = types.get('typescript-config');
     const TypeScript = types.get('typescript-m');
     new Config({ id: 'cfg', tsconfig: '', idleTimeoutSeconds: '0.2' });
@@ -85,8 +87,7 @@ describe('the node runtime', () => {
     };
     const send = (node: any, msg: any) => new Promise<any[]>((resolve, reject) => {
         const sent: any[] = [];
-        // Node-RED's send takes one entry per output.
-        node.emit('input', { _msgid: 'm1', ...msg }, (outputs: any[]) => sent.push(outputs[0]), (error?: any) => error ? reject(error) : resolve(sent));
+        node.emit('input', { _msgid: 'm1', ...msg }, (outputs: any[][]) => sent.push(...outputs.flat()), (error?: any) => error ? reject(error) : resolve(sent));
     });
 
     it('runs a module with ES module, CommonJS and type-only imports', async () => {
@@ -121,6 +122,66 @@ describe('the node runtime', () => {
         const sender = start({ code: 'export function onMessage(msg: NodeMessage, node: NodeRedFunctionNode) { node.send({ payload: 1 }); node.send({ payload: 2 }); }\n' });
         assert.deepEqual((await send(sender, {})).map(out => out.payload), [1, 2]);
     });
+
+    it('offers the documented members of node, and not the real node or RED', async () => {
+        const node = start({ code: 'export function onMessage(msg: NodeMessage, node: NodeRedFunctionNode) { return { json: JSON.stringify(node), own: Reflect.ownKeys(node), red: "RED" in node }; }\n' });
+        const [out] = await send(node, {});
+        assert.deepEqual([JSON.parse(out.json), out.own, out.red], [{ id: node.id, outputCount: 1 }, [], false]);
+    });
+
+    it('calls close listeners with the node the code sees, and with done when they declare it', async () => {
+        const node = start({ code: [
+            'node.on("close", function (this: unknown) { global.set("closed", [this === node]); });',
+            'node.on("close", function (this: unknown, done: () => void) { global.set("closedAsync", [this === node]); done(); } as () => void);',
+            'export function onMessage(msg: NodeMessage) { return msg; }',
+        ].join('\n') });
+        const listeners: any[] = [];
+        node.on = (event: string, listener: any) => { listeners.push([event, listener]); };
+        await send(node, {});
+        assert.deepEqual(listeners.map(([event, listener]) => [event, listener.length]), [['close', 0], ['close', 1]]);
+        let done = 0;
+        for (const [, listener] of listeners) listener.call(node, () => { done++; });
+        assert.deepEqual([node.context().global.get('closed'), node.context().global.get('closedAsync'), done], [[true], [true], 1]);
+    });
+
+    it('offers only the utilities of RED, with the settings of the node itself', async () => {
+        const node = start({ code: 'export function onMessage(msg: NodeMessage) { return { members: Object.keys(RED), setting: RED.util.getSetting({ id: "other" }, "NODE_ID"), env: env.get("NODE_ID") }; }\n' });
+        const [out] = await send(node, {});
+        assert.deepEqual([out.members, out.setting, out.env], [['util'], node.id, node.id]);
+    });
+
+    for (const useVm of [false, true]) {
+        it(`sends like the function node ${useVm ? 'in vm mode' : 'in function mode'}`, async () => {
+            const node = start({
+                useVm,
+                code: [
+                    'const kept = { payload: "first" };',
+                    'export function onStart() { node.send([{ payload: "a" }, { payload: "b" }]); node.send({ payload: "c", _msgid: "old" }); }',
+                    'export function onMessage(msg: NodeMessage, node: NodeRedFunctionNode) {',
+                    '    if (msg.returnText) return "text" as any;',
+                    '    node.send([kept, [{ payload: "second" }, 5 as any, Buffer.from("x") as any]]);',
+                    '    node.send(kept, false);',
+                    '    kept.payload = "changed";',
+                    '    return kept;',
+                    '}',
+                ].join('\n'),
+            });
+            const sent = await send(node, {});
+            assert.deepEqual(sent.map(msg => msg.payload), ['first', 'second', 'changed', 'changed']);
+            assert.ok(sent.every(msg => msg._msgid === 'm1'));
+            assert.equal(sent[2], sent[3]);
+
+            const [a, b, c] = node.sent.map((msg: any) => msg._msgid);
+            assert.match(a, /^generated/);
+            assert.equal(a, b);
+            assert.match(c, /^generated/);
+            assert.notEqual(a, c);
+
+            assert.deepEqual(await send(node, { returnText: true }), []);
+            const nonMessage = 'node-red:function.error.non-message-returned';
+            assert.deepEqual(node.errors, [`${nonMessage} number`, `${nonMessage} Buffer`, `${nonMessage} string`]);
+        });
+    }
 
     it('runs the same code in vm mode and applies its timeout', async () => {
         const node = start({ useVm: true, timeout: 1, code: 'import cjs from "cjs";\nexport function onMessage(msg: NodeMessage) { if (msg.loop) while (true) {} return { payload: cjs("vm") }; }\n' });

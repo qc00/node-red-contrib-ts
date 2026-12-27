@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectCodeTypeFiles } from '../src/module-types';
+import { collectCodeTypeFiles } from '../src/runtime/module-types';
 import { TypeCheckFixture } from './support/TypeCheckFixture';
 
 describe('collectCodeTypeFiles', () => {

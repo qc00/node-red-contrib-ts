@@ -1,6 +1,6 @@
 import { monacoTypeScriptApi, monacoVersionCompatProp, describeMissingMonacoTypeScriptApi } from './monaco';
 import { LatestAdminRequestSender, postJson } from './admin-requests';
-import { TYPESCRIPT_CONFIG_NODE_TYPE, type TypeScriptConfigNodeDef } from '../node-definitions';
+import { TYPESCRIPT_CONFIG_NODE_TYPE, type TypeScriptConfigNodeDef } from '../shared/node-definitions';
 
 
 export interface CompilerOptionsResponse {
@@ -58,7 +58,7 @@ const DEFAULT_TSCONFIG_TEXT = `{
 }
 `;
 
-export function registerCompilerConfigNode() {
+export function registerTypeScriptConfigNode() {
 RED.nodes.registerType(TYPESCRIPT_CONFIG_NODE_TYPE, {
     category: "config",
     defaults: {

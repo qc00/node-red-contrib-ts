@@ -1,4 +1,4 @@
-import type { NodeCodeImports } from '../module-types';
+import type { NodeCodeImports } from '../runtime/module-types';
 import type { EditDialogPreSaveAction } from './edit-dialog';
 import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
 

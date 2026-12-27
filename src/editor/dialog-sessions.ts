@@ -1,9 +1,9 @@
 import { LatestAdminRequestSender, requestFailureReason } from './admin-requests';
-import { applyContextDeclarations, contextTypeStore, inferContextSetsInEditor } from './context-types';
+import { applyContextDeclarations, contextTypeStore, inferContextSetsInEditor } from './context-var-typing';
 import { EditDialogFooterStatusView, EditDialogPreSaveActionRunner } from './edit-dialog';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from './import-analysis';
 import { moduleTypeLoader, requestCodeImports, requestModuleTypes } from './module-types';
-import { configMonaco } from './setup';
+import { configMonaco } from './monaco';
 
 // Each call site costs a round trip to the TypeScript worker and a changed declaration
 // re-validates every open model, so inference waits for a pause in typing.

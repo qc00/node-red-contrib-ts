@@ -1,4 +1,4 @@
-import { ContextTypeRegistry, ContextTypeRegistrySnapshot, InferredContextSet, generateContextDeclarations, ContextScope } from '../context-types';
+import { ContextTypeRegistry, ContextTypeRegistrySnapshot, InferredContextSet, generateContextDeclarations, ContextScope } from '../shared/context-var-typing';
 import { monacoTypeScriptApi, setExtraLib } from './monaco';
 
 type EditedContextSets = Map<string, { flowId: string; sets: InferredContextSet[] }>;

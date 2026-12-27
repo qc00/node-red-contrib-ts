@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { NodeCodeImports } from '../src/module-types';
+import type { NodeCodeImports } from '../src/runtime/module-types';
 import { CodeImportAnalysisTracker, ImportAnalysisPreSaveAction } from '../src/editor/import-analysis';
 
 const importsOfText = (code: string): NodeCodeImports => ({ runtime: code.split(',').filter(Boolean), all: code.split(',').filter(Boolean) });

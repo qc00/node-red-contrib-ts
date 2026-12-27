@@ -1,6 +1,4 @@
 import { CLOSE_TIMEOUT_MS, startTypeScriptCompiler, TypeScriptCompiler } from './compiler-process';
-import { readCodeImports } from './module-types';
-import type { CompilerOptionValues } from './compiler-options';
 
 // #region virtual path helpers (to avoid circular references in type-checker.ts)
 import * as path from 'path';
@@ -186,56 +184,4 @@ function untilExit<T>(exitSignal: AbortSignal, operation: () => Promise<T>): Pro
         Promise.resolve().then(operation).then(resolve, reject)
             .finally(() => exitSignal.removeEventListener('abort', rejectOnExit));
     });
-}
-
-export interface TranspiledNodeCode {
-    /** CommonJS JavaScript of the node's module. */
-    output: string;
-    /** `Line l:c: message` texts. */
-    diagnostics: string[];
-    /** Modules to load before the output runs. */
-    imports: string[];
-}
-
-/** `ScriptTarget` values of the compiler. */
-function scriptTargetOfRuntime(): number {
-    const major = parseInt(process.version.slice(1).split('.')[0], 10);
-    if (major >= 22) return 11; // ES2024
-    if (major >= 20) return 10; // ES2023
-    if (major >= 18) return 9; // ES2022
-    return 8; // ES2021
-}
-
-const COMMON_JS_MODULE_KIND = 1;
-
-/** As permissive as possible: transpiling only strips types, problems are reported by the deploy-time check. */
-const TRANSPILE_OPTIONS: CompilerOptionValues = {
-    target: scriptTargetOfRuntime(),
-    module: COMMON_JS_MODULE_KIND,
-    allowJs: true,
-    strict: false,
-    noEmitOnError: false,
-    importHelpers: false,
-};
-
-/** The compiler always emits the prologue; nodes ran in sloppy mode before their code became a module, and still do. */
-const USE_STRICT_PROLOGUE_PATTERN = /^\s*(["'])use strict\1;?\s*/;
-
-/** Turns a node's module into CommonJS JavaScript without type checking, and lists the modules it loads at run time. */
-export async function transpileNodeCode(
-    compiler: TypeScriptCompiler,
-    code: string,
-    emitOptions: CompilerOptionValues,
-    userDir: string,
-): Promise<TranspiledNodeCode> {
-    const result = await compiler.api.transpileModule(code, { compilerOptions: { ...TRANSPILE_OPTIONS, ...emitOptions }, reportDiagnostics: true });
-    const imports = await readCodeImports(compiler, code, userDir);
-    return {
-        output: result.outputText.replace(USE_STRICT_PROLOGUE_PATTERN, ''),
-        diagnostics: (result.diagnostics || []).map(diagnostic => {
-            const start = diagnostic.startPosition;
-            return start ? `Line ${start.line + 1}:${start.character + 1}: ${diagnostic.text}` : diagnostic.text;
-        }),
-        imports: imports.runtime,
-    };
 }

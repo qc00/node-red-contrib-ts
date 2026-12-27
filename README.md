@@ -14,7 +14,7 @@ This can co-exist with the original `node-red-contrib-ts`.
   - Custom `tsconfig`
 - **One TypeScript module per node** - Imports, your own types and the `onStart` / `onMessage` / `onStop` handlers in one editor
 - **Async/Await Ready** - Handlers can be `async`, and top-level `await` works
-- **Two Execution Modes** - Function mode (fast) or VM mode (secure)
+- **Two Execution Modes** - Function mode (fast) or VM mode (slower, but applies the timeout and has separate globals); neither is a security boundary
 
 ![TypeScript Node](screenshots/node.png)
 

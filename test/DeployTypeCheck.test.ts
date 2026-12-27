@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { NODE_RED_HANDLER_SIGNATURES } from '../src/declarations';
+import { NODE_RED_HANDLER_SIGNATURES } from '../src/shared/declarations';
 import { STRICT, TypeCheckFixture } from './support/TypeCheckFixture';
 
 /** A module whose `onMessage` body starts on line 2, after `prefix` lines. */

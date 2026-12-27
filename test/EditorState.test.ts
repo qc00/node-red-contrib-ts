@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
-import { EditorContextTypeStore } from '../src/editor/context-types';
+import { EditorContextTypeStore } from '../src/editor/context-var-typing';
 
 /** Answers of the faked `$.getJSON`; like jQuery, an aborted request never calls its `done` callback. */
 let pending: ((snapshot: any) => void)[] = [];

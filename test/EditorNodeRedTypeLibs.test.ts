@@ -25,7 +25,7 @@ it('copies Node-RED\'s Node typings to TypeScript when they arrive after the edi
             languages: { typescript: { javascriptDefaults, typescriptDefaults }, registerCompletionItemProvider() {} },
         },
     };
-    const { configMonaco } = await import('../src/editor/setup');
+    const { configMonaco } = await import('../src/editor/monaco');
     configMonaco({ getModel: () => model });
 
     const timers = 'file://types/node/timers/index.d.ts';

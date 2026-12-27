@@ -1,6 +1,6 @@
-import type { NodeSourceDefinition, TypeCheckProgressSink, TypeCheckTarget } from './type-checker';
+import type { NodeSourceDefinition, TypeCheckProgressSink, TypeCheckTarget } from './deploy-type-checker';
 import type { ResolvedCompilerOptions } from './compiler-options';
-import { ContextTypeRegistry, ContextTypeRegistrySnapshot } from './context-types';
+import { ContextTypeRegistry, ContextTypeRegistrySnapshot } from '../shared/context-var-typing';
 
 export interface TypeCheckNodeRegistration {
     definition: NodeSourceDefinition;

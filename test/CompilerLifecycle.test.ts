@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { it } from 'node:test';
-import { Compiler } from '../src/compiler-interface';
-import { startTypeScriptCompiler, type TypeScriptCompiler } from '../src/compiler-process';
+import { Compiler } from '../src/runtime/compiler-interface';
+import { startTypeScriptCompiler, type TypeScriptCompiler } from '../src/runtime/compiler-process';
 
 const log = { info() {}, warn() {} };
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));

@@ -1,4 +1,4 @@
-import type { CodeModuleTypeFiles, NodeCodeImports } from '../module-types';
+import type { CodeModuleTypeFiles, NodeCodeImports } from '../runtime/module-types';
 import { monacoTypeScriptApi, monacoVersionCompatProp, removeExtraLibsWhere } from './monaco';
 import { postJson } from './admin-requests';
 

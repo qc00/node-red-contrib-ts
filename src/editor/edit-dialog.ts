@@ -30,7 +30,7 @@ export interface EditDialogPreSaveAction {
 }
 
 /**
- * Makes an edit dialog's Done wait for its pre-save actions.
+ * Makes an edit dialog's Done refuse a form with invalid inputs, and wait for the pre-save actions.
  * Node-RED runs a tray button's click handler only while the button lacks the `disabled` class:
  * capture-phase listeners add it before Node-RED sees a click or the confirm shortcut, and the save is completed by clicking Done again.
  */
@@ -38,6 +38,7 @@ export class EditDialogPreSaveActionRunner {
     private readonly doneButton: JQuery;
     private readonly doneButtonText: string;
     private readonly trayElement: HTMLElement;
+    private readonly form: HTMLFormElement;
     private addedDisabledClass = false;
     private runningActions = false;
     private completingSave = false;
@@ -47,6 +48,7 @@ export class EditDialogPreSaveActionRunner {
         this.doneButton = tray.find('#node-dialog-ok');
         this.doneButtonText = this.doneButton.text();
         this.trayElement = tray[0];
+        this.form = tray.find('#dialog-form')[0] as HTMLFormElement;
         this.trayElement.addEventListener('click', this.onTrayClickCapture, true);
         window.addEventListener('keydown', this.onKeyDownCapture, true);
         this.doneButton.on('click', this.onDoneClick);
@@ -76,6 +78,10 @@ export class EditDialogPreSaveActionRunner {
 
     private readonly onDoneClick = () => {
         if (this.completingSave || this.runningActions || !this.addedDisabledClass) return;
+        if (!this.form.reportValidity()) {
+            this.removeDisabledClass();
+            return;
+        }
         void this.runActionsThenSave();
     };
 

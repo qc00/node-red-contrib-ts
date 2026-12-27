@@ -1,8 +1,6 @@
 import { build } from 'esbuild';
 import { watch } from 'node:fs';
-import { copyFile, cp, readFile, rm, writeFile } from 'node:fs/promises';
-
-const pkg = JSON.parse(await readFile('./package.json', 'utf8'));
+import { copyFile, cp, readFile, writeFile } from 'node:fs/promises';
 
 const config = {
   bundle: true,
@@ -17,34 +15,31 @@ const config = {
   // drop: ['console', 'debugger'],
   legalComments: 'none',
   keepNames: false,
-  define: {
-    __PKG_VERSION__: JSON.stringify(pkg.version),
-    __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
-  },
 };
 
 const serverConfig = {
   ...config,
-  entryPoints: ["src/typescript.ts"],
+  entryPoints: ["src/main.ts"],
 };
 
 const clientConfig = {
   ...config,
-  entryPoints: ["src/typescript.html.ts"],
+  entryPoints: ["src/editor/main.ts"],
+  // Keeps the minified names out of the editor page's global scope, which all extensions share.
+  format: 'iife',
+  write: false,
 };
 
 // Build
 async function buildAll() {
 
   await build(serverConfig);
-  await build(clientConfig);
+  const { outputFiles: [{ text: js }] } = await build(clientConfig);
 
   // Inject JS
-  const html = await readFile('src/typescript.html');
-  const js = await readFile('dist/typescript.html.js');
-  const htmlInjected = String(html).replace('/** INJECT_JS **/', () => String(js));
-  await writeFile('dist/typescript.html', htmlInjected);
-  await rm('dist/typescript.html.js');
+  const html = await readFile('src/main.html');
+  const htmlInjected = String(html).replace('/** INJECT_JS **/', () => js);
+  await writeFile('dist/main.html', htmlInjected);
   
   await cp('src/icons', 'dist/icons', { recursive: true });
 

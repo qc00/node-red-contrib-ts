@@ -1,5 +1,5 @@
 import { NodeAPI } from 'node-red';
-import { DeployTypeCheckCoordinator } from './deploy-scheduler';
+import { DeployTypeCheckCoordinator } from './deploy-type-check-coordinator';
 import { Compiler } from './compiler-interface';
 import { resolveCompilerOptions } from './compiler-options';
 import { collectCodeTypeFiles, readCodeImports } from './module-types';

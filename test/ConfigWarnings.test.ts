@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { registerCompilerConfigNode } from '../src/editor/compiler-options';
+import { registerTypeScriptConfigNode } from '../src/editor/compiler-options';
 
 it('ignores obsolete config warnings and cancels work when the dialog closes', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -31,7 +31,7 @@ it('ignores obsolete config warnings and cancels work when the dialog closes', a
     };
     const node: any = {};
     try {
-        registerCompilerConfigNode();
+        registerTypeScriptConfigNode();
         definition.oneditprepare.call(node);
         change();
         t.mock.timers.tick(500);

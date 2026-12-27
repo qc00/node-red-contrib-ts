@@ -5,6 +5,7 @@ import { EditDialogPreSaveActionRunner } from '../src/editor/edit-dialog';
 /** A tray whose Done button behaves like Node-RED's: its own click handler saves unless the button has the `disabled` class. */
 function fakeTray() {
     const state = { text: 'Done', title: undefined as string | undefined, saves: 0 };
+    const form = { valid: true, reportValidity: () => form.valid };
     const classes = new Set<string>();
     const buttonElement = { contains: (target: unknown) => target === buttonElement };
     let clickHandler: (() => void) | undefined;
@@ -27,7 +28,7 @@ function fakeTray() {
         trigger: click,
     };
     const element = { addEventListener: (_event: string, listener: any) => { captureListener = listener; }, removeEventListener: () => { captureListener = undefined; } };
-    return { state, click, tray: { 0: element, find: () => button } };
+    return { state, click, form, tray: { 0: element, find: (selector: string) => selector === '#dialog-form' ? [form] : button } };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -60,6 +61,19 @@ describe('EditDialogPreSaveActionRunner', () => {
         click();
         await settle();
         assert.deepEqual(state, { text: 'Done', title: undefined, saves: 1 });
+    });
+
+    it('saves only once the inputs of the form are valid', async () => {
+        const { state, click, form, tray } = fakeTray();
+        new EditDialogPreSaveActionRunner(tray, []);
+        form.valid = false;
+        click();
+        await settle();
+        assert.equal(state.saves, 0);
+        form.valid = true;
+        click();
+        await settle();
+        assert.equal(state.saves, 1);
     });
 
     it('shows Done as usual once the forced save is withdrawn', async () => {

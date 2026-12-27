@@ -1,7 +1,7 @@
-import { NODE_RED_HANDLER_SIGNATURES } from '../../src/declarations';
+import { NODE_RED_HANDLER_SIGNATURES } from '../../src/shared/declarations';
 import ts from 'typescript5';
-import { ContextScopeKeyTypes, EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations } from '../../src/context-types';
-import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../../src/declarations';
+import { ContextScopeKeyTypes, EMPTY_CONTEXT_SCOPE_KEY_TYPES, generateContextDeclarations } from '../../src/shared/context-var-typing';
+import { NODE_RED_ENV_DECLARATION_SOURCE, NODE_RED_SANDBOX_VALUE_DECLARATIONS } from '../../src/shared/declarations';
 import type { TypeCheckFixture } from './TypeCheckFixture';
 
 export interface EditorProgramInput {

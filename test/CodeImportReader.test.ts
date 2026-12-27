@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { readCodeImports } from '../src/module-types';
+import { readCodeImports } from '../src/runtime/module-types';
 import { TypeCheckFixture } from './support/TypeCheckFixture';
 
 describe('readCodeImports', () => {

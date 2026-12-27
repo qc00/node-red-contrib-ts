@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { Compiler, transpileNodeCode } from '../src/compiler-interface';
-import { resolveCompilerOptions } from '../src/compiler-options';
-import { DeployTypeChecker } from '../src/type-checker';
+import { transpileNodeCode } from '../src/runtime/code-runner';
+import { Compiler } from '../src/runtime/compiler-interface';
+import { resolveCompilerOptions } from '../src/runtime/compiler-options';
+import { DeployTypeChecker } from '../src/runtime/deploy-type-checker';
 import { TypeCheckFixture } from './support/TypeCheckFixture';
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));

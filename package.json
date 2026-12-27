@@ -2,7 +2,7 @@
   "name": "@qc00/node-red-ts",
   "version": "0.1.0",
   "description": "Fast TypeScript node with type checking for Node-RED",
-  "main": "dist/typescript.js",
+  "main": "dist/main.js",
   "keywords": [
     "node-red",
     "typescript",
@@ -53,7 +53,7 @@
   "node-red": {
     "version": ">=4.0.0",
     "nodes": {
-      "typescript": "dist/typescript.js"
+      "typescript-m": "dist/main.js"
     }
   },
   "devDependencies": {

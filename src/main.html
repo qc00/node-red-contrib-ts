@@ -32,18 +32,19 @@
             <div>
                 <div class="form-row" style="display: inline-block; margin-right: 50px;">
                     <label for="node-input-outputs"><i class="fa fa-random"></i> <span data-i18n="node-red:function.label.outputs"></span></label>
-                    <input id="node-input-outputs" style="width: 60px;" value="1">
+                    <input type="number" id="node-input-outputs" min="0" max="500" required style="width: 60px;" value="1">
                 </div>
                 <div class="form-row" style="display: inline-block;">
                     <label for="node-input-timeout" style="width: 140px;"><i class="fa fa-clock-o"></i> <span data-i18n="node-red:function.label.timeout"></span></label>
-                    <input id="node-input-timeout" style="width: 60px;" data-i18n="[placeholder]join.seconds">
+                    <!-- 4294967 is max in node.js timeout. -->
+                    <input type="number" id="node-input-timeout" min="0" max="4294967" step="any" style="width: 100px;" data-i18n="[placeholder]join.seconds">
                 </div>
             </div>
 
             <div class="form-row">
                 <label><i class="fa fa-cog"></i> Execution</label>
-                <input type="checkbox" id="node-input-useVm" style="display:inline-block; width:auto; vertical-align:top;" title="Use VM instead of Function constructor (slower but more secure)">
-                <label for="node-input-useVm" style="width:70%;" title="Use VM instead of Function constructor (slower but more secure)">Use VM mode (slower but more secure)</label>
+                <input type="checkbox" id="node-input-useVm" style="display:inline-block; width:auto; vertical-align:top;" title="Runs the code in a Node.js vm context with its own globals. This is not a security boundary.">
+                <label for="node-input-useVm" style="width:70%;" title="Runs the code in a Node.js vm context with its own globals. This is not a security boundary.">Use VM mode (slower, but applies the timeout)</label>
             </div>
 
             <div class="form-row">

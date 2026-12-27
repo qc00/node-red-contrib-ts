@@ -6,7 +6,7 @@ import { join } from 'node:path';
 describe('the runtime bundle', () => {
     it('loads the ESM-only typescript package with import() and has no worker bundle', () => {
         const dist = join(__dirname, '..', 'dist');
-        const bundle = readFileSync(join(dist, 'typescript.js'), 'utf8');
+        const bundle = readFileSync(join(dist, 'main.js'), 'utf8');
         assert.doesNotMatch(bundle, /require\(["']typescript/);
         assert.match(bundle, /import\(["']typescript\/async["']\)/);
         assert.equal(existsSync(join(dist, 'typescript-worker.js')), false);

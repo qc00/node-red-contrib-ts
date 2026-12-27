@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { DeployTypeCheckCoordinator, TypeCheckNodeRegistration } from '../../src/deploy-scheduler';
-import { Compiler } from '../../src/compiler-interface';
-import { resolveCompilerOptions } from '../../src/compiler-options';
-import { DeployTypeChecker, NodeSourceDefinition } from '../../src/type-checker';
+import { DeployTypeCheckCoordinator, TypeCheckNodeRegistration } from '../../src/runtime/deploy-type-check-coordinator';
+import { Compiler } from '../../src/runtime/compiler-interface';
+import { resolveCompilerOptions } from '../../src/runtime/compiler-options';
+import { DeployTypeChecker, NodeSourceDefinition } from '../../src/runtime/deploy-type-checker';
 
 const PACKAGES: Record<string, string> = {
     'node_modules/esmlib/package.json': '{"name":"esmlib","type":"module","exports":{".":{"types":"./index.d.mts","default":"./index.mjs"}}}',

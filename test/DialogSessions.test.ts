@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, it } from 'node:test';
 import { TypeScriptNodeEditDialogSession } from '../src/editor/dialog-sessions';
-import { contextTypeStore } from '../src/editor/context-types';
+import { contextTypeStore } from '../src/editor/context-var-typing';
 
 /** Admin requests by URL; like a jqXHR, aborting rejects with the abort's status text. */
 let requests: { url: string; body: any; answer: (value: unknown) => void; aborted: boolean }[];

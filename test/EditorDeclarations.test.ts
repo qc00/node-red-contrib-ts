@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
-import { ContextTypeRegistry } from '../src/context-types';
-import { extractSetValueType, findContextSetCallSites, inferContextSetsWithQuickInfo } from '../src/editor/context-types';
+import { ContextTypeRegistry } from '../src/shared/context-var-typing';
+import { extractSetValueType, findContextSetCallSites, inferContextSetsWithQuickInfo } from '../src/editor/context-var-typing';
 import { EditorProgramFixture, inOnMessage } from './support/EditorProgramFixture';
 import { STRICT, TypeCheckFixture } from './support/TypeCheckFixture';
 
